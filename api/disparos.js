@@ -368,9 +368,9 @@ async function checkReady(sql, ids) {
   } catch (e) { return; } // sem o módulo de Ativos: não bloqueia
   const off = rows.filter((r) => !r.ready);
   if (off.length) bad(`Só BMs prontas podem disparar. Mande para BMs prontas (Ativos Meta › Gestão de BMs): ${off.map((r) => r.bm || r.name).join(', ')}.`);
-  // Número limitado ou bloqueado pela Meta: a API aceita, mas a Meta não entrega (e a BM corre risco).
-  const lim = rows.filter((r) => r.health === 'LIMITED' || r.health === 'BLOCKED');
-  if (lim.length) bad(`Número com envio limitado ou bloqueado pela Meta: ${lim.map((r) => (r.bm || r.name) + (r.display_phone ? ' ' + r.display_phone : '')).join(', ')}. Escolha outro número.`);
+  // Número bloqueado pela Meta não envia. ("Envio limitado" ainda envia: número novo costuma vir assim.)
+  const lim = rows.filter((r) => r.health === 'BLOCKED');
+  if (lim.length) bad(`Número bloqueado para envio pela Meta: ${lim.map((r) => (r.bm || r.name) + (r.display_phone ? ' ' + r.display_phone : '')).join(', ')}. Escolha outro número.`);
 }
 
 // Limite nominal da BM do número (ex.: 250), usado para desacelerar ao passar dele no modo "encher".

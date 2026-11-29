@@ -2054,12 +2054,12 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
   // Número com envio limitado ou bloqueado pela Meta não pode ser escolhido (a API aceita, mas a Meta não envia).
   function numBlocked(key) {
     const h = key.startsWith('asset:') ? ((state.available || []).find((n) => 'asset:' + n.phone_number_id === key) || {}).health : (instById(key) || {}).health;
-    return h === 'BLOCKED' ? 'bloqueado para envio' : h === 'LIMITED' ? 'com envio limitado' : null;
+    return h === 'BLOCKED' ? 'bloqueado para envio' : null;
   }
   async function toggleNum(key) {
     $('opMsg').textContent = '';
     const why = !split.sel.has(key) && numBlocked(key);
-    if (why) { $('opMsg').textContent = `Este número está ${why} pela Meta. A API aceita os envios, mas a Meta não entrega e a BM corre risco. Escolha outro número.`; return; }
+    if (why) { $('opMsg').textContent = `Este número está ${why} pela Meta. A Meta não entrega por ele. Escolha outro número.`; return; }
     if (key.startsWith('asset:')) {
       // Número monitorado em Ativos que ainda não é instância: conecta agora com o token da BM.
       try {
@@ -2102,13 +2102,13 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
       card.append(el('span', { class: 'wz-num-tag', text: on ? LETTERS[idx] : '+' }));
       const body = el('div', { class: 'wz-num-body' }, el('b', { text: bm }), el('span', { text: phone }));
       const meta = el('div', { class: 'wz-num-meta' });
-      if (c.n) { meta.append(badge('Não conectado · conecta ao escolher', 'off')); if (n.health === 'LIMITED') meta.append(badge('Envio limitado · não pode ser escolhido', 'warn')); }
+      if (c.n) { meta.append(badge('Não conectado · conecta ao escolher', 'off')); if (n.health === 'LIMITED') meta.append(badge('Envio limitado', 'warn')); }
       else {
         meta.append(badge(lim ? num(lim) + '/dia' : 'limite ?', 'info'));
         const q = { GREEN: ['Qualidade alta', 'ok'], YELLOW: ['Qualidade média', 'warn'], RED: ['Qualidade baixa', 'bad'] }[i.quality];
         if (q) meta.append(badge(q[0], q[1]));
         if (i.health === 'BLOCKED') meta.append(badge('Bloqueado para envio · não pode ser escolhido', 'bad'));
-        else if (i.health === 'LIMITED') meta.append(badge('Envio limitado · não pode ser escolhido', 'warn'));
+        else if (i.health === 'LIMITED') meta.append(badge('Envio limitado', 'warn'));
       }
       if (on && i.bm_ref) { const twin = order.find((k) => k !== c.key && selBms.get(k) === i.bm_ref); if (twin) meta.append(badge('Mesma BM de ' + (instById(twin) || {}).display_phone + ': dividem o limite', 'warn')); }
       body.append(meta);
