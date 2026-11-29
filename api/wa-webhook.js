@@ -107,6 +107,18 @@ module.exports = async (req, res) => {
   try {
     const sql = await getDispatchDb();
     if (!sql) { res.status(200).end('ok'); return; }
+    // Registro leve de cada aviso recebido (para diagnosticar se um app está mandando os avisos).
+    try {
+      await sql`create table if not exists wa_webhook_log (id bigserial primary key, at timestamptz default now(), field text, entry_id text, pnid text, statuses int, messages int, first_status text, first_error text)`;
+      for (const entry of payload.entry || []) for (const ch of entry.changes || []) {
+        const v = ch.value || {}; const st = v.statuses || [];
+        const er = st.find((x) => x.errors && x.errors.length);
+        await sql`insert into wa_webhook_log (field, entry_id, pnid, statuses, messages, first_status, first_error)
+          values (${ch.field || null}, ${String(entry.id || '')}, ${(v.metadata && v.metadata.phone_number_id) || null}, ${st.length}, ${(v.messages || []).length},
+                  ${st[0] ? String(st[0].status) : (v.event || null)}, ${er ? JSON.stringify(er.errors[0]).slice(0, 300) : null})`;
+      }
+      if (Math.random() < 0.02) await sql`delete from wa_webhook_log where at < now() - interval '3 days'`;
+    } catch (e) { /* diagnóstico: nunca bloqueia */ }
 
     for (const entry of payload.entry || []) {
       for (const change of entry.changes || []) {
