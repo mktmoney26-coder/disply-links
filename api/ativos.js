@@ -3,7 +3,7 @@
 const { guard } = require('../lib/auth');
 const { encrypt, decrypt } = require('../lib/secrets');
 const { graph } = require('../lib/meta');
-const { diagnose, getAssetsDb, runCheck, notify, getSetting, setSetting, logActivity, backupInvite } = require('../lib/assets-monitor');
+const { diagnose, getAssetsDb, runCheck, notify, getSetting, setSetting, logActivity, backupInvite, registerTestNumbers } = require('../lib/assets-monitor');
 const { cronKey } = require('./ativos-cron');
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
@@ -302,6 +302,15 @@ async function gestao(sql, req, body, a) {
     }
     await logActivity(sql, `Convites de backup gerados: ${out.filter((x) => x.ok).length} de ${out.length} BM(s)`);
     return { email, rows: out };
+  }
+  if (req.method === 'POST' && a === 'register-test') {
+    const ids = (Array.isArray(body.ids) ? body.ids : [body.id]).map(Number).filter(Boolean);
+    const out = [];
+    for (const bm of await sql`select * from as_bms where id = any(${ids}::int[])`) {
+      try { out.push({ id: bm.id, name: bm.name, numbers: await registerTestNumbers(sql, bm) }); }
+      catch (e) { out.push({ id: bm.id, name: bm.name, error: e.message }); }
+    }
+    return { rows: out };
   }
   if (req.method === 'GET' && a === 'backup-list') {
     await sql`alter table as_bms add column if not exists backup_invite text`;
