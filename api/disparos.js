@@ -363,9 +363,11 @@ async function checkReady(sql, ids) {
   let rows;
   try {
     await require('../lib/assets-monitor').getAssetsDb();
-    rows = await sql`select i.id, i.name, i.display_phone, n.health, b.name as bm, b.ready from wa_instances i
+    rows = await sql`select i.id, i.name, i.display_phone, n.health, b.name as bm, b.ready, b.matriz from wa_instances i
       left join as_numbers n on n.phone_number_id = i.phone_number_id left join as_bms b on b.id = n.bm_ref where i.id = any(${ids}::int[])`;
   } catch (e) { return; } // sem o módulo de Ativos: não bloqueia
+  const mz = rows.filter((r) => r.matriz);
+  if (mz.length) bad(`BM matriz não dispara (ela só recebe os relatórios): ${[...new Set(mz.map((r) => r.bm))].join(', ')}. Escolha outro número.`);
   const off = rows.filter((r) => !r.ready);
   if (off.length) bad(`Só BMs prontas podem disparar. Mande para BMs prontas (Ativos Meta › Gestão de BMs): ${off.map((r) => r.bm || r.name).join(', ')}.`);
   // Número bloqueado pela Meta não envia. ("Envio limitado" ainda envia: número novo costuma vir assim.)

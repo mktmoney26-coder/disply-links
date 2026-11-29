@@ -4062,7 +4062,8 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
     }
     tr.append(av);
     const act = el('td', { style: 'text-align:right;white-space:nowrap' });
-    if (b.ready) act.append(el('span', { class: 'gs-ok', style: 'margin-right:10px', title: 'Está em BMs prontas', text: 'Pronta' }));
+    if (b.matriz) act.append(el('span', { class: 'gs-ok', style: 'margin-right:10px;background:#ede9fe;color:#5b21b6', title: 'Recebe os relatórios das BMs parceiras. Nunca dispara.', text: 'Matriz · não dispara' }));
+    else if (b.ready) act.append(el('span', { class: 'gs-ok', style: 'margin-right:10px', title: 'Está em BMs prontas', text: 'Pronta' }));
     else if (['apta', 'limite'].includes(b.status)) act.append(el('button', { type: 'button', class: 'btn primary', style: 'min-height:32px;padding:4px 12px;font-size:13px;margin-right:8px', text: '→ Prontas', onclick: (e) => { e.stopPropagation(); setReady(b, true); } }));
     if (['restrita', 'banida'].includes(b.status)) {
       const rv = el('a', { class: 'gs-act', href: `https://business.facebook.com/business-support-home/?business_id=${b.bm_id}`, target: '_blank', rel: 'noopener', text: b.appeal === 'negada' ? 'Apelação negada ↗' : b.appeal === 'aceita' ? 'Apelação aceita ↗' : b.review_at ? 'Apelação enviada ↗' : 'Pedir análise ↗' });
@@ -4125,7 +4126,11 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
     if (!['banida', 'erro'].includes(b.status) && b.wabas.length) box.append(gsBuy(b));
     acts.append(upd, el('a', { class: 'btn ghost', href: metaUrl(b, 'message_templates'), target: '_blank', rel: 'noopener', text: 'Templates na Meta' }),
       el('a', { class: 'btn ghost', href: metaUrl(b, 'overview'), target: '_blank', rel: 'noopener', text: 'Abrir na Meta' }));
-    if (b.ready) acts.append(el('button', { type: 'button', class: 'btn ghost', text: 'Tirar das BMs prontas', onclick: () => setReady(b, false) }));
+    const setMatriz = (v) => post('r=gestao&a=matriz', { id: b.id, matriz: v }, 'PATCH').then(() => loadGestao()).catch((e) => alertBox(e.message));
+    if (b.matriz) acts.append(el('button', { type: 'button', class: 'btn ghost', text: 'Deixar de ser matriz', onclick: () => { if (confirm('Esta BM deixa de ser matriz e poderá voltar a disparar. Continuar?')) setMatriz(false); } }));
+    else acts.append(el('button', { type: 'button', class: 'btn ghost', text: 'Marcar como matriz', onclick: () => { if (confirm('A BM matriz recebe os relatórios das parceiras e fica bloqueada para disparo. Continuar?')) setMatriz(true); } }));
+    if (b.matriz) {}
+    else if (b.ready) acts.append(el('button', { type: 'button', class: 'btn ghost', text: 'Tirar das BMs prontas', onclick: () => setReady(b, false) }));
     else if (['apta', 'limite'].includes(b.status)) acts.append(el('button', { type: 'button', class: 'btn ghost', text: 'Mandar para BMs prontas', onclick: () => setReady(b, true) }));
     const mark = (st) => post('r=gestao&a=mark', { id: b.id, status: st }, 'PATCH').then(() => loadGestao()).catch((e) => alertBox(e.message));
     if (b.manual) acts.append(el('button', { type: 'button', class: 'btn ghost', text: 'Não está mais restrita', onclick: () => mark(null) }));
