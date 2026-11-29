@@ -32,14 +32,6 @@ function kick(req, opId) {
 
 // ---------------- Instâncias ----------------
 async function instances(sql, req, body, a) {
-  if (req.method === 'GET' && a === 'probe') {
-    // Diagnóstico: consulta leitura na Graph API com o token da instância (só caminhos de histórico de mensagens).
-    const inst = await getInstance(sql, int(req.query.id));
-    const path = String(req.query.path || '');
-    if (!/^\/[0-9A-Za-z._=-]+(\/(message_history|events|messages))?(\?[\w=&,{}().%-]*)?$/.test(path)) bad('Caminho não permitido.');
-    try { return { ok: true, data: await meta.graph(path, decrypt(inst.token_enc)) }; }
-    catch (e) { return { ok: false, error: `(#${e.code || '?'}) ${e.message}` }; }
-  }
   if (req.method === 'GET' && a === 'webhook-log') {
     if (req.query.op) {
       const id = int(req.query.op);
