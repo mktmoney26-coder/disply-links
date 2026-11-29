@@ -2612,9 +2612,11 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
     head.append(acts); box.append(head);
     box.append(el('div', { id: 'replaceBox' }));
     const stats = el('div', { class: 'stats' });
-    [['Total', total], ['Na fila', (c.pending || 0) + (c.sending || 0)], ['Aceitas pela Meta', sent], ['Entregues', delivered], ['Lidas', c.read || 0], ['Falhas', c.failed || 0], ['Canceladas', c.skipped || 0], ...(d.reserve != null ? [['Na reserva', d.reserve]] : [])]
+    const metaOk = o.meta_checked_at && o.meta_sent != null;
+    [['Total', total], ['Na fila', (c.pending || 0) + (c.sending || 0)], ['Aceitas pela Meta', sent], ...(metaOk ? [['Enviadas (Meta)', o.meta_sent]] : []), ['Entregues', metaOk && o.meta_delivered > delivered ? o.meta_delivered : delivered], ['Lidas', c.read || 0], ['Falhas', c.failed || 0], ['Canceladas', c.skipped || 0], ...(d.reserve != null ? [['Na reserva', d.reserve]] : [])]
       .forEach(([l, v]) => stats.append(el('div', { class: 'stat' }, el('span', { class: 'small muted', text: l }), el('b', { text: num(v) }))));
     box.append(stats);
+    if (metaOk) box.append(el('div', { class: 'small muted', style: 'margin-top:6px', text: `Contagem oficial da Meta conferida em ${fmt(o.meta_checked_at)}. "Aceitas" é o que a Meta recebeu; "Enviadas" é o que ela realmente mandou.` }));
     if (o.status !== 'running' && o.status !== 'paused') { const lc = leftoverCard(d, id, o.name, { ...o, id }); if (lc) box.append(lc); }
     const metaLots = (d.group ? d.group.lots : []).filter((l) => l.meta_checked_at);
     if (metaLots.length) {

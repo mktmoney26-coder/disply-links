@@ -684,7 +684,7 @@ async function ops(sql, req, body, a) {
     return { operation: op, group, reserve, leftover: sobra, lotes, group_report_url: op.group_id ? `/relatorio/${op.group_id}?t=${reportKey(op.group_id)}&grupo=1` : null, counts: Object.fromEntries(counts.map((c) => [c.status, c.n])), errors, stalled, report_url: `/relatorio/${id}?t=${reportKey(id)}` };
   }
   if (req.method === 'GET') {
-    const rows = await sql`select o.id, o.name as name, o.status, o.quantity, o.created_at, o.started_at, o.finished_at, o.group_id, o.tag, o.meta_delivered, i.name as instance_name, i.display_phone, t.name as template_name, l.name as list_name,
+    const rows = await sql`select o.id, o.name as name, o.status, o.quantity, o.created_at, o.started_at, o.finished_at, o.group_id, o.tag, o.meta_delivered, o.meta_sent, i.name as instance_name, i.display_phone, t.name as template_name, l.name as list_name,
         sum(case when r.status in ('sent','delivered','read') then 1 else 0 end)::int as sent,
         sum(case when r.status in ('delivered','read') then 1 else 0 end)::int as delivered,
         sum(case when r.status = 'read' then 1 else 0 end)::int as read,
@@ -693,11 +693,16 @@ async function ops(sql, req, body, a) {
       from wa_operations o left join wa_instances i on i.id = o.instance_id left join wa_templates t on t.id = o.template_id
       left join wa_lists l on l.id = o.list_id
       left join wa_recipients r on r.operation_id = o.id
-      group by o.id, o.name, o.status, o.quantity, o.created_at, o.started_at, o.finished_at, o.group_id, o.tag, o.meta_delivered, i.name, i.display_phone, t.name, l.name
+      group by o.id, o.name, o.status, o.quantity, o.created_at, o.started_at, o.finished_at, o.group_id, o.tag, o.meta_delivered, o.meta_sent, i.name, i.display_phone, t.name, l.name
       order by o.created_at desc limit 300`;
     // Entregues: se a operação foi conferida com a Meta e a contagem oficial é maior (confirmações que não
     // chegaram pelo webhook), vale a oficial.
-    for (const r of rows) if (r.meta_delivered != null && r.meta_delivered > r.delivered) r.delivered = r.meta_delivered;
+    // Enviadas: sem relatório da Meta (nenhuma entrega confirmada pelo webhook), "aceitas" não quer dizer enviadas;
+    // depois de conferida, vale a contagem oficial de enviadas.
+    for (const r of rows) {
+      if (r.meta_sent != null && !r.delivered && r.meta_sent < r.sent) { r.accepted = r.sent; r.sent = r.meta_sent; }
+      if (r.meta_delivered != null && r.meta_delivered > r.delivered) r.delivered = r.meta_delivered;
+    }
     // Campanhas com vários números aparecem como uma operação só (os lotes ficam dentro dela).
     const out = []; const groups = new Map();
     for (const r of rows) {
