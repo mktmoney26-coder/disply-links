@@ -2051,8 +2051,15 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
     }
     if (!split.qtyTouched) $('opQty').value = state.leads || '';
   }
+  // Número com envio limitado ou bloqueado pela Meta não pode ser escolhido (a API aceita, mas a Meta não envia).
+  function numBlocked(key) {
+    const h = key.startsWith('asset:') ? ((state.available || []).find((n) => 'asset:' + n.phone_number_id === key) || {}).health : (instById(key) || {}).health;
+    return h === 'BLOCKED' ? 'bloqueado para envio' : h === 'LIMITED' ? 'com envio limitado' : null;
+  }
   async function toggleNum(key) {
     $('opMsg').textContent = '';
+    const why = !split.sel.has(key) && numBlocked(key);
+    if (why) { $('opMsg').textContent = `Este número está ${why} pela Meta. A API aceita os envios, mas a Meta não entrega e a BM corre risco. Escolha outro número.`; return; }
     if (key.startsWith('asset:')) {
       // Número monitorado em Ativos que ainda não é instância: conecta agora com o token da BM.
       try {
@@ -2088,19 +2095,20 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
       const i = c.i || {}; const n = c.n || {};
       const bm = i.bm || n.bm || i.name || ''; const phone = i.display_phone || n.display_phone || '';
       const lim = tierLimit(i.limit_tier || n.limit_tier);
-      const card = el('div', { class: 'wz-num' + (on ? ' on' : ''), role: 'button', tabindex: '0', 'aria-pressed': String(on) });
+      const blockedWhy = numBlocked(c.key);
+      const card = el('div', { class: 'wz-num' + (on ? ' on' : ''), role: 'button', tabindex: '0', 'aria-pressed': String(on), 'aria-disabled': blockedWhy && !on ? 'true' : 'false', style: blockedWhy && !on ? 'opacity:.55;cursor:not-allowed' : '' });
       card.onclick = (e) => { if (e.target.closest('input')) return; toggleNum(c.key); };
       card.onkeydown = (e) => { if ((e.key === 'Enter' || e.key === ' ') && !e.target.closest('input, button')) { e.preventDefault(); toggleNum(c.key); } };
       card.append(el('span', { class: 'wz-num-tag', text: on ? LETTERS[idx] : '+' }));
       const body = el('div', { class: 'wz-num-body' }, el('b', { text: bm }), el('span', { text: phone }));
       const meta = el('div', { class: 'wz-num-meta' });
-      if (c.n) meta.append(badge('Não conectado · conecta ao escolher', 'off'));
+      if (c.n) { meta.append(badge('Não conectado · conecta ao escolher', 'off')); if (n.health === 'LIMITED') meta.append(badge('Envio limitado · não pode ser escolhido', 'warn')); }
       else {
         meta.append(badge(lim ? num(lim) + '/dia' : 'limite ?', 'info'));
         const q = { GREEN: ['Qualidade alta', 'ok'], YELLOW: ['Qualidade média', 'warn'], RED: ['Qualidade baixa', 'bad'] }[i.quality];
         if (q) meta.append(badge(q[0], q[1]));
-        if (i.health === 'BLOCKED') meta.append(badge('Bloqueado para envio', 'bad'));
-        else if (i.health === 'LIMITED') meta.append(badge('Envio limitado', 'warn'));
+        if (i.health === 'BLOCKED') meta.append(badge('Bloqueado para envio · não pode ser escolhido', 'bad'));
+        else if (i.health === 'LIMITED') meta.append(badge('Envio limitado · não pode ser escolhido', 'warn'));
       }
       if (on && i.bm_ref) { const twin = order.find((k) => k !== c.key && selBms.get(k) === i.bm_ref); if (twin) meta.append(badge('Mesma BM de ' + (instById(twin) || {}).display_phone + ': dividem o limite', 'warn')); }
       body.append(meta);
