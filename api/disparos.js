@@ -33,6 +33,11 @@ function kick(req, opId) {
 // ---------------- Instâncias ----------------
 async function instances(sql, req, body, a) {
   if (req.method === 'GET' && a === 'webhook-log') {
+    if (req.query.op) {
+      const id = int(req.query.op);
+      return { op: (await sql`select count(*)::int as total, count(wamid)::int as com_wamid, min(sent_at) as primeiro, max(sent_at) as ultimo,
+        (array_agg(wamid order by id) filter (where wamid is not null))[1:2] as exemplos from wa_recipients where operation_id = ${id}`)[0] };
+    }
     try {
       return { rows: await sql`select l.*, i.name as instance from wa_webhook_log l left join wa_instances i on i.phone_number_id = l.pnid order by l.id desc limit 100` };
     } catch (e) { return { rows: [] }; }
