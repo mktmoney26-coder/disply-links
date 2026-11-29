@@ -3,7 +3,7 @@
 const { guard } = require('../lib/auth');
 const { encrypt, decrypt } = require('../lib/secrets');
 const { graph } = require('../lib/meta');
-const { diagnose, getAssetsDb, runCheck, notify, getSetting, setSetting, logActivity } = require('../lib/assets-monitor');
+const { diagnose, getAssetsDb, runCheck, notify, getSetting, setSetting, logActivity, backupInvite } = require('../lib/assets-monitor');
 const { cronKey } = require('./ativos-cron');
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
@@ -286,6 +286,28 @@ async function gestao(sql, req, body, a) {
     // Apelação aceita: a Meta reverteu a restrição, então o aviso guardado pelo webhook deixa de valer.
     if (ap === 'aceita') { await sql`update as_wabas set restriction = null, restriction_at = now() where bm_ref = ${id}`; await sql`update as_bms set manual_status = null, restricted_until = null where id = ${id}`; }
     return { ok: true };
+  }
+  // Convites de backup (link de admin em cada BM). POST { ids?: [..], profile?: 'Karen', email? }
+  if (req.method === 'POST' && a === 'backup-invite') {
+    let email = clean(body.email, 120);
+    if (email) await setSetting(sql, 'backup_email', email); else email = await getSetting(sql, 'backup_email');
+    if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new HttpError(400, 'Informe o e-mail de backup.');
+    const ids = Array.isArray(body.ids) ? body.ids.map(Number).filter(Boolean) : [];
+    const rows = ids.length ? await sql`select * from as_bms where id = any(${ids}::int[]) order by name`
+      : await sql`select * from as_bms where active and profile = ${clean(body.profile, 80)} order by name`;
+    const out = [];
+    for (const bm of rows) {
+      try { out.push({ id: bm.id, name: bm.name, supplier: bm.supplier, ok: true, ...(await backupInvite(sql, bm, email)) }); }
+      catch (e) { out.push({ id: bm.id, name: bm.name, supplier: bm.supplier, ok: false, error: e.message }); }
+    }
+    await logActivity(sql, `Convites de backup gerados: ${out.filter((x) => x.ok).length} de ${out.length} BM(s)`);
+    return { email, rows: out };
+  }
+  if (req.method === 'GET' && a === 'backup-list') {
+    await sql`alter table as_bms add column if not exists backup_invite text`;
+    await sql`alter table as_bms add column if not exists backup_invite_at timestamptz`;
+    await sql`alter table as_bms add column if not exists backup_expires timestamptz`;
+    return sql`select id, profile, name, supplier, bm_id, backup_invite, backup_invite_at, backup_expires from as_bms where active order by profile, name`;
   }
   if (req.method === 'PATCH' && a === 'review') {
     const id = Number(body.id); if (!id) throw new HttpError(400, 'BM inválida.');
