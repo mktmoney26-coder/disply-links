@@ -59,6 +59,7 @@ async function accountUpdate(sql, wabaId, v, raw, sig) {
     where n.waba_id = ${wabaId} and i.app_secret_enc is not null limit 1`.catch(() => []))[0];
   if (inst) { let secret = null; try { secret = decrypt(inst.app_secret_enc); } catch {} if (secret && !validSignature(raw, sig, secret)) return; }
   const ev = String(v.event || '');
+  const banState = String((v.ban_info && v.ban_info.waba_ban_state) || '');
   let text = null;
   // A Meta manda a data como segundos, milissegundos ou texto ISO.
   const expMs = (e) => (/^\d+$/.test(String(e)) ? Number(e) * (String(e).length > 11 ? 1 : 1000) : Date.parse(e));
@@ -66,6 +67,13 @@ async function accountUpdate(sql, wabaId, v, raw, sig) {
     text = 'Conta restrita pela Meta: ' + v.restriction_info.map((r) => (RESTR_PT[r.restriction_type] || r.restriction_type) + (r.expiration && !isNaN(expMs(r.expiration)) ? ' até ' + new Date(expMs(r.expiration)).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '')).join('; ') + '. → Peça análise na Página Inicial do Suporte.';
   } else if (ev === 'ACCOUNT_VIOLATION') {
     text = 'A Meta registrou violação de política' + (v.violation_info && v.violation_info.violation_type ? ` (${v.violation_info.violation_type})` : '') + '. → Veja no Gerenciador do WhatsApp e peça análise se discordar.';
+  } else if (/REINSTATE/i.test(banState)) {
+    // Banimento revertido (apelação aceita): a Meta manda DISABLED_UPDATE com waba_ban_state REINSTATE.
+    await sql`update as_wabas set restriction = null, restriction_at = now() where waba_id = ${wabaId}`;
+    await sql`update as_bms set appeal = 'aceita', manual_status = null where id = (select bm_ref from as_wabas where waba_id = ${wabaId})`;
+    await sql`insert into as_alerts (bm_ref, level, title, detail) select bm_ref, 'ok', ${'Conta ' + wabaId + ': apelação aceita'}, 'A Meta reverteu o banimento. Confira o pagamento e o número para voltar a disparar.' from as_wabas where waba_id = ${wabaId}`.catch(() => {});
+    try { await require('../lib/assets-monitor').runCheck(sql, (await sql`select bm_ref from as_wabas where waba_id = ${wabaId}`)[0].bm_ref); } catch {}
+    return;
   } else if (ev === 'DISABLED_UPDATE' || (v.ban_info && /DISABLE|BAN/i.test(String(v.ban_info.waba_ban_state || '')))) {
     text = 'Conta desativada pela Meta. → Peça análise na Página Inicial do Suporte.';
   } else if (/REINSTATE|RESTRICTION_LIFTED|ACCOUNT_REINSTATEMENT/i.test(ev)) {

@@ -346,6 +346,11 @@ async function gestao(sql, req, body, a) {
     else if (!usable.length) status = 'sem_numero';
     else if (limit && limit !== Infinity && usedN >= limit) status = 'limite';
     else status = 'apta';
+    // Apelação em andamento e a conta já não está banida nem restrita: a Meta aceitou.
+    if ((b.appeal === 'enviada' || (!b.appeal && b.review_at)) && !['banida', 'restrita', 'erro'].includes(status)) {
+      b.appeal = 'aceita';
+      sql`update as_bms set appeal = 'aceita' where id = ${b.id} and (appeal = 'enviada' or appeal is null)`.catch(() => {});
+    }
     const tc = {}; for (const t of ts) tc[t.status] = (tc[t.status] || 0) + 1;
     return {
       id: b.id, name: b.name, profile: b.profile, bm_id: b.bm_id, last_check: b.last_check, last_error: b.last_error, review_at: b.review_at,
