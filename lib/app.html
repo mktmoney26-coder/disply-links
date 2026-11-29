@@ -2615,7 +2615,8 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
     [['Total', total], ['Na fila', (c.pending || 0) + (c.sending || 0)], ['Aceitas pela Meta', sent], ['Entregues', delivered], ['Lidas', c.read || 0], ['Falhas', c.failed || 0], ['Canceladas', c.skipped || 0], ...(d.reserve != null ? [['Na reserva', d.reserve]] : [])]
       .forEach(([l, v]) => stats.append(el('div', { class: 'stat' }, el('span', { class: 'small muted', text: l }), el('b', { text: num(v) }))));
     box.append(stats);
-    const metaLots = g.lots.filter((l) => l.meta_checked_at);
+    if (o.status !== 'running' && o.status !== 'paused') { const lc = leftoverCard(d, id, o.name, { ...o, id }); if (lc) box.append(lc); }
+    const metaLots = (d.group ? d.group.lots : []).filter((l) => l.meta_checked_at);
     if (metaLots.length) {
       const ms = metaLots.reduce((a, l) => a + (l.meta_sent || 0), 0), md = metaLots.reduce((a, l) => a + (l.meta_delivered || 0), 0);
       const last = metaLots.map((l) => l.meta_checked_at).sort().pop();
@@ -2678,6 +2679,7 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
     [['Total', total], ['Na fila', (c.pending || 0) + (c.sending || 0)], ['Aceitas pela Meta', sent], ['Entregues', delivered], ['Lidas', c.read || 0], ['Falhas', c.failed || 0], ['Canceladas', c.skipped || 0], ...(d.reserve != null ? [['Na reserva', d.reserve]] : [])]
       .forEach(([l, v]) => stats.append(el('div', { class: 'stat' }, el('span', { class: 'small muted', text: l }), el('b', { text: num(v) }))));
     box.append(stats);
+    if (g.status !== 'running' && g.status !== 'paused') { const lc = leftoverCard({ ...d, leftover: g.leftover }, id, g.name, { ...g.lots[0], id }); if (lc) box.append(lc); }
     box.append(el('div', { style: 'margin:14px 0 6px' }, bar([[total ? sent / total * 100 : 0, 'var(--accent)'], [total ? (c.failed || 0) / total * 100 : 0, 'var(--bad)']])));
     // Detalhe por BM
     box.append(el('h3', { style: 'margin:16px 0 8px', text: 'Por BM' }));
@@ -2713,17 +2715,19 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
   }
   // ================= SUBSTITUIR A BM DE UM LOTE =================
   // Escolhe outra BM, monta o template, manda um teste e só então transfere o que falta do lote.
-  async function replacePanel(lot, lots, detailId) {
+  async function replacePanel(lot, lots, detailId, mode) {
+    const add = mode === 'add';
     clearTimeout(state.timer); state.replacing = true;
     const box = $('replaceBox'); if (!box) return; box.innerHTML = '';
     const card = el('div', { class: 'card stack', style: 'margin-top:14px;border:2px solid var(--accent)' });
     box.append(card); card.scrollIntoView({ behavior: 'smooth', block: 'center' });
     const close = () => { state.replacing = false; box.innerHTML = ''; openDetail(detailId); };
     card.append(el('div', { class: 'row', style: 'justify-content:space-between' },
-      el('h3', { style: 'margin:0', text: `Substituir a BM do lote ${lot.tag}` }),
+      el('h3', { style: 'margin:0', text: add ? 'Adicionar BM para terminar a operação' : `Substituir a BM do lote ${lot.tag}` }),
       el('button', { class: 'btn ghost', type: 'button', text: 'Fechar', onclick: close })));
-    card.append(el('p', { class: 'small muted', style: 'margin:0', text: `Vão para a nova BM: ${num(lot.queued || 0)} contato(s) que ainda não saíram${lot.failed ? ` e as falhas de conta/BM (de ${num(lot.failed)} falhas; falhas do contato, como número sem WhatsApp, não são reenviadas)` : ''}. O lote atual é encerrado.` }));
-    const inGroup = new Set(lots.map((l) => l.instance_id));
+    if (add) card.append(el('p', { class: 'small muted', style: 'margin:0', text: `A nova BM puxa os ${num(lot.leftover || 0)} lead(s) que sobraram e dispara até terminar ou até a Meta cortar. Se você adicionar mais de uma BM, elas dividem a sobra entre si, sem repetir contato.` }));
+    else card.append(el('p', { class: 'small muted', style: 'margin:0', text: `Vão para a nova BM: ${num(lot.queued || 0)} contato(s) que ainda não saíram${lot.failed ? ` e as falhas de conta/BM (de ${num(lot.failed)} falhas; falhas do contato, como número sem WhatsApp, não são reenviadas)` : ''}. O lote atual é encerrado.` }));
+    const inGroup = new Set(lots.filter((l) => !add || ['running', 'paused', 'waiting'].includes(l.status)).map((l) => l.instance_id));
     const cands = state.instances.filter((i) => i.active && i.bm_ready && !inGroup.has(i.id));
     const sel = el('select', { 'aria-label': 'Nova BM' });
     sel.append(el('option', { value: '', text: cands.length ? 'Escolha a nova BM…' : 'Nenhuma outra BM em BMs prontas' }));
@@ -2733,7 +2737,8 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
     const inclFail = el('input', { type: 'checkbox', id: 'rpFail' }); inclFail.checked = true;
     const phone = el('input', { type: 'tel', placeholder: 'Seu WhatsApp para o teste (ex.: 31999999999)', 'aria-label': 'Telefone de teste' });
     const testBtn = el('button', { class: 'btn ghost', type: 'button', text: 'Enviar teste' });
-    const goBtn = el('button', { class: 'btn primary', type: 'button', text: 'Substituir e continuar o disparo' }); goBtn.disabled = true;
+    const goTxt = add ? 'Adicionar e disparar' : 'Substituir e continuar o disparo';
+    const goBtn = el('button', { class: 'btn primary', type: 'button', text: goTxt }); goBtn.disabled = true;
     const msg = el('span', { class: 'small', role: 'status' });
     let tpls = []; let tested = false;
     let oldVars = {}; try { oldVars = typeof lot.body_vars === 'string' ? JSON.parse(lot.body_vars || '{}') : (lot.body_vars || {}); } catch (e) {}
@@ -2786,17 +2791,41 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
     let armed = false;
     goBtn.onclick = async () => {
       if (!tested) { msg.className = 'small err'; msg.textContent = 'Envie o teste antes de substituir.'; return; }
-      if (!armed) { armed = true; goBtn.textContent = 'Confirmar: encerrar o lote ' + lot.tag + ' e continuar na nova BM'; setTimeout(() => { armed = false; goBtn.textContent = 'Substituir e continuar o disparo'; }, 6000); return; }
+      if (!armed) { armed = true; goBtn.textContent = add ? 'Confirmar: disparar a sobra nesta BM' : 'Confirmar: encerrar o lote ' + lot.tag + ' e continuar na nova BM'; setTimeout(() => { armed = false; goBtn.textContent = goTxt; }, 6000); return; }
       goBtn.disabled = true; msg.className = 'small'; msg.textContent = 'Transferindo os contatos…';
       try {
-        const r = await post('r=ops&a=replace-lot', { ...payload(), lot_id: lot.id, include_failed: inclFail.checked });
-        msg.className = 'small okmsg'; msg.textContent = `Pronto: ${num(r.moved)} contato(s) seguem no lote ${r.tag}, na nova BM.`;
+        const r = add ? await post('r=ops&a=add-lot', { ...payload(), id: lot.id }) : await post('r=ops&a=replace-lot', { ...payload(), lot_id: lot.id, include_failed: inclFail.checked });
+        msg.className = 'small okmsg'; msg.textContent = add ? `Pronto: lote ${r.tag} criado. A nova BM começou a disparar os ${num(r.reserve)} lead(s) que sobraram.` : `Pronto: ${num(r.moved)} contato(s) seguem no lote ${r.tag}, na nova BM.`;
         setTimeout(() => { state.replacing = false; box.innerHTML = ''; openDetail(r.group_id); loadOps(); }, 1500);
       } catch (err) { msg.className = 'small err'; msg.textContent = err.message; goBtn.disabled = false; }
     };
     card.append(el('div', { class: 'grid' }, el('div', {}, el('label', { text: 'Nova BM' }), sel), el('div', {}, el('label', { text: 'Template' }), tplSel)), fields,
-      el('label', { class: 'small', style: 'display:flex;gap:8px;align-items:center' }, inclFail, document.createTextNode('Reenviar também as falhas causadas pela BM (pagamento, bloqueio, limite)')),
+      add ? null : el('label', { class: 'small', style: 'display:flex;gap:8px;align-items:center' }, inclFail, document.createTextNode('Reenviar também as falhas causadas pela BM (pagamento, bloqueio, limite)')),
       el('div', { class: 'row' }, phone, testBtn, goBtn), msg);
+  }
+
+  // Sobra da operação: baixar para um novo disparo ou terminar aqui mesmo em outra BM.
+  function leftoverCard(d, id, name, lot) {
+    const n = d.leftover || 0;
+    if (!n) return null;
+    const card = el('div', { class: 'card', style: 'margin-top:12px;border:2px solid var(--warn);display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap' });
+    card.append(el('div', {}, el('b', { text: `Sobraram ${num(n)} lead(s) sem envio` }),
+      el('div', { class: 'small muted', text: 'Cancelados, falhas da BM (pagamento, bloqueio, limite) e o que ficou na reserva. Falhas do contato, como número sem WhatsApp, não entram.' })));
+    const dl = el('button', { class: 'btn ghost', type: 'button', text: 'Baixar lista (CSV)' });
+    dl.onclick = async () => {
+      dl.disabled = true;
+      try {
+        const { rows } = await api('r=ops&a=leftover&id=' + id);
+        const esc = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+        const csv = 'nome;telefone\n' + rows.map((r) => [r.name, r.phone].map(esc).join(';')).join('\n');
+        const a = el('a', { href: URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' })), download: 'nao-enviados-' + String(name).replace(/[^\w-]+/g, '_') + '.csv' });
+        document.body.append(a); a.click(); a.remove();
+      } catch (err) { alertBox(err.message); } finally { dl.disabled = false; }
+    };
+    const more = el('button', { class: 'btn primary', type: 'button', text: 'Adicionar BMs para terminar' });
+    more.onclick = () => replacePanel({ ...lot, leftover: n }, (d.group ? d.group.lots : [{ instance_id: d.operation.instance_id }]), id, 'add');
+    card.append(el('div', { class: 'row' }, dl, more));
+    return card;
   }
 
   async function exportFailures(id, name, group) {

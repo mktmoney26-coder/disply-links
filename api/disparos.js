@@ -6,7 +6,7 @@ const { requestHost } = require('../lib/db');
 const { guard } = require('../lib/auth');
 const { encrypt, decrypt, verifyToken } = require('../lib/secrets');
 const meta = require('../lib/meta');
-const { runOperation, loadContext, sendOne } = require('../lib/runner');
+const { runOperation, loadContext, sendOne, CONTACT_FAIL_SQL, NOT_BM_SQL, RETURNED } = require('../lib/runner');
 const { reportKey } = require('../lib/relatorio');
 
 let waitUntil = (p) => p.catch(() => {});
@@ -503,6 +503,35 @@ async function createSplit(sql, req, body) {
   return { id: created[0].id, group_id: groupId, lotes: created, quantity: created.reduce((s, c) => s + c.quantity, 0), avail, capacity, reserve };
 }
 
+// Sobra de uma operação: leads que não saíram (cancelados, falhas da BM) nos lotes já encerrados
+// e os da reserva que nenhum lote chegou a puxar.
+async function leftover(sql, head, { rows: wantRows = false } = {}) {
+  const [h] = await sql`select list_id, reserve_cap, reserve_seed, reserve_incl from wa_operations where id = ${head}`;
+  if (!h) return { n: 0, rows: [] };
+  const unsent = await sql`select r.id, r.name, r.phone from wa_recipients r join wa_operations g on g.id = r.operation_id
+    where (g.id = ${head} or g.group_id = ${head}) and g.status not in ('running','paused','waiting')
+      and ((r.status in ('skipped','pending') and not (coalesce(r.error,'') like 'Transferido para o lote %') and not (coalesce(r.error,'') ~ ${NOT_BM_SQL}))
+        or (r.status = 'failed' and not (coalesce(r.error,'') ~ ${CONTACT_FAIL_SQL}) and not (coalesce(r.error,'') ~ ${NOT_BM_SQL})))`;
+  let reserve = 0; let res = [];
+  if (h.reserve_cap != null) {
+    const [a] = await sql`select count(*)::int as n from wa_recipients r join wa_operations g on g.id = r.operation_id
+      where (g.id = ${head} or g.group_id = ${head}) and not (r.status = 'skipped' and (coalesce(r.error,'') like 'Transferido para o lote %' or coalesce(r.error,'') like ${RETURNED + '%'}))`;
+    reserve = Math.max(0, h.reserve_cap - a.n);
+    if (wantRows && reserve > 0) {
+      const seed = h.reserve_seed || null;
+      res = await sql`select c.name, c.phone from wa_contacts c left join wa_optouts o on o.phone = c.phone
+        where c.list_id = ${h.list_id}::int and (o.phone is null or ${Boolean(h.reserve_incl)}::boolean)
+          and not exists (select 1 from wa_recipients r join wa_operations g on g.id = r.operation_id
+                          where (g.id = ${head} or g.group_id = ${head}) and r.phone = c.phone
+                            and not (r.status = 'skipped' and coalesce(r.error,'') like ${RETURNED + '%'}))
+        order by case when ${seed}::text is null then null else md5(c.phone || ${seed}::text) end, c.id limit ${reserve}::int`;
+    }
+  }
+  const seen = new Set(); const rows = [];
+  if (wantRows) for (const r of [...unsent, ...res]) if (!seen.has(r.phone)) { seen.add(r.phone); rows.push({ name: r.name, phone: r.phone }); }
+  return { n: unsent.length + reserve, unsent, reserve, rows };
+}
+
 // Status de uma campanha a partir dos lotes: enviando se algum envia; pausada se algum pausado; senão concluída/cancelada.
 function groupStatus(list) {
   if (list.includes('running')) return 'running';
@@ -577,6 +606,12 @@ async function ops(sql, req, body, a) {
     }
     return { ...r, fixed };
   }
+  if (req.method === 'GET' && a === 'leftover') {
+    const op = (await sql`select id, group_id from wa_operations where id = ${int(req.query.id)}`)[0];
+    if (!op) throw new HttpError(404, 'Operação não encontrada.');
+    const l = await leftover(sql, op.group_id || op.id, { rows: true });
+    return { rows: l.rows };
+  }
   if (req.method === 'GET' && a === 'meta-delivered') {
     return metaCounts(sql, int(req.query.id), req.query);
   }
@@ -644,7 +679,9 @@ async function ops(sql, req, body, a) {
       reserve = Math.max(0, hd.reserve_cap - a.n);
     }
     if (group) group.reserve = reserve;
-    return { operation: op, group, reserve, lotes, group_report_url: op.group_id ? `/relatorio/${op.group_id}?t=${reportKey(op.group_id)}&grupo=1` : null, counts: Object.fromEntries(counts.map((c) => [c.status, c.n])), errors, stalled, report_url: `/relatorio/${id}?t=${reportKey(id)}` };
+    let sobra = 0; try { sobra = (await leftover(sql, head)).n; } catch (e) {}
+    if (group) group.leftover = sobra;
+    return { operation: op, group, reserve, leftover: sobra, lotes, group_report_url: op.group_id ? `/relatorio/${op.group_id}?t=${reportKey(op.group_id)}&grupo=1` : null, counts: Object.fromEntries(counts.map((c) => [c.status, c.n])), errors, stalled, report_url: `/relatorio/${id}?t=${reportKey(id)}` };
   }
   if (req.method === 'GET') {
     const rows = await sql`select o.id, o.name as name, o.status, o.quantity, o.created_at, o.started_at, o.finished_at, o.group_id, o.tag, o.meta_delivered, i.name as instance_name, i.display_phone, t.name as template_name, l.name as list_name,
@@ -733,6 +770,38 @@ async function ops(sql, req, body, a) {
     if (r.more) kick(req, id);
     if (r.next) kick(req, r.next);
     return r;
+  }
+  if (a === 'add-lot') {
+    // Termina a operação em outra BM: o lote novo puxa da reserva o que sobrou (não enviados, falhas da BM e o resto da lista).
+    const ref = (await sql`select * from wa_operations where id = ${int(body.id)}`)[0];
+    if (!ref) throw new HttpError(404, 'Operação não encontrada.');
+    const head = ref.group_id || ref.id;
+    const [hd] = await sql`select * from wa_operations where id = ${head}`;
+    const op = readOpInput({ ...body, name: hd.name, list_id: hd.list_id, quantity: 1, tps: hd.tps, name_fallback: hd.name_fallback });
+    await validateOp(sql, op);
+    await checkReady(sql, [op.instance_id]);
+    const busy = (await sql`select id from wa_operations where (id = ${head} or group_id = ${head}) and instance_id = ${op.instance_id} and status in ('running','paused','waiting')`)[0];
+    if (busy) bad('Essa BM já está enviando nesta operação.');
+    if (!hd.group_id) await sql`update wa_operations set group_id = ${head}, tag = coalesce(tag, 'A') where id = ${head}`;
+    // Operação antiga sem reserva: a reserva passa a ser só o que estava nela.
+    if (hd.reserve_cap == null) await sql`update wa_operations set reserve_cap = (select count(*) from wa_recipients r join wa_operations g on g.id = r.operation_id
+        where (g.id = ${head} or g.group_id = ${head}) and not (r.status = 'skipped' and (coalesce(r.error,'') like 'Transferido para o lote %' or coalesce(r.error,'') like ${RETURNED + '%'}))),
+      reserve_incl = coalesce(reserve_incl, false) where id = ${head}`;
+    // O que não saiu nos lotes encerrados volta para a reserva.
+    const l = await leftover(sql, head);
+    if (l.unsent.length) await sql`update wa_recipients set status = 'skipped', error = ${RETURNED + ' (sobra da operação)'}, updated_at = now() where id = any(${l.unsent.map((r) => r.id)}::int[])`;
+    const after = await leftover(sql, head);
+    if (!after.reserve) bad('Não sobrou nenhum lead para enviar nesta operação.');
+    const used = new Set((await sql`select tag from wa_operations where group_id = ${head}`).map((x) => x.tag));
+    let tag = ''; for (const ch of TAGS + 'abcdefghijklmnopqrstuvwxyz') if (!used.has(ch)) { tag = ch; break; }
+    tag = tag || String(used.size + 1);
+    const base = String(hd.name).replace(/\s·\sLote\s\S+$/, '');
+    const soft = await nominalLimit(sql, op.instance_id);
+    const [row] = await sql`insert into wa_operations (name, instance_id, template_id, header_value, body_vars, button_param, name_fallback, list_id, quantity, tps, group_id, tag, status, quota)
+      values (${base + ' · Lote ' + tag}, ${op.instance_id}, ${op.template_id}, ${op.header_value || null}, ${JSON.stringify(op.body_vars_obj)}, ${op.button_param || null},
+              ${hd.name_fallback}, ${hd.list_id}, 0, ${hd.tps}, ${head}, ${tag}, 'running', ${soft}) returning id`;
+    kick(req, row.id);
+    return { id: row.id, group_id: head, tag, reserve: after.reserve };
   }
   if (a === 'replace-lot') {
     // Troca a BM de um lote com problema: o que ainda não saiu (e as falhas da conta, se pedido) vai para um lote novo em outra BM.
