@@ -24,7 +24,10 @@ module.exports = async (req, res) => {
     const last = await getSetting(sql, 'last_run');
     // Sem chave, só consulta se a última consulta tem mais de 5 minutos (evita abuso).
     if (last && Date.now() - new Date(last).getTime() < 4.5 * 60000) { res.status(200).json({ skipped: true }); return; }
-    res.status(200).json(await runCheck(sql));
+    const out = await runCheck(sql);
+    // Webhook (relatório) sempre ativo nas contas ligadas às BMs matriz.
+    let matrizes = null; try { matrizes = (await require('../lib/matriz').linkAllMatrizes(sql)).map((m) => ({ matriz: m.matriz, ligadas: m.ligadas, error: m.error })); } catch (e) {}
+    res.status(200).json({ check: out, matrizes });
   } catch (err) {
     console.error('ativos-cron:', err);
     res.status(500).json({ erro: err.message });

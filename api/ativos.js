@@ -265,6 +265,10 @@ async function gestao(sql, req, body, a) {
     if (b) await logActivity(sql, v ? `BM ${b.name} enviada para BMs prontas` : `BM ${b.name} retirada de BMs prontas`);
     return { ok: true };
   }
+  if (req.method === 'POST' && a === 'link-matriz') {
+    // Liga à matriz as BMs do mesmo perfil que o robô dela já acessa e garante o webhook ativo em cada conta.
+    return await require('../lib/matriz').linkMatriz(sql, Number(body.id));
+  }
   if (req.method === 'PATCH' && a === 'matriz') {
     // BM matriz: dona do app que recebe os relatórios; fica fora de BMs prontas e nunca dispara.
     const id = Number(body.id); if (!id) throw new HttpError(400, 'BM inválida.');
