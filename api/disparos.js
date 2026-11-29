@@ -32,6 +32,11 @@ function kick(req, opId) {
 
 // ---------------- Instâncias ----------------
 async function instances(sql, req, body, a) {
+  if (req.method === 'GET' && a === 'webhook-log') {
+    try {
+      return { rows: await sql`select l.*, i.name as instance from wa_webhook_log l left join wa_instances i on i.phone_number_id = l.pnid order by l.id desc limit 100` };
+    } catch (e) { return { rows: [] }; }
+  }
   if (req.method === 'GET') {
     const rows = await sql`select i.id, i.name, i.waba_id, i.phone_number_id, i.display_phone, i.verified_name, i.quality,
         i.active, i.created_at, (i.app_secret_enc is not null) as has_secret,
@@ -56,11 +61,6 @@ async function instances(sql, req, body, a) {
         order by b.name, n.display_phone`;
     } catch (e) { available = []; }
     return { instances: rows, available };
-  }
-  if (req.method === 'GET' && a === 'webhook-log') {
-    try {
-      return { rows: await sql`select l.*, i.name as instance from wa_webhook_log l left join wa_instances i on i.phone_number_id = l.pnid order by l.id desc limit 100` };
-    } catch (e) { return { rows: [] }; }
   }
   if (a === 'from-asset') {
     // Cria a instância usando o token da BM já cadastrada em Ativos (o token continua criptografado).
