@@ -2537,6 +2537,16 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
   };
 
   // ================= LISTA E DETALHE DE OPERAÇÕES =================
+  // Motivo de parada de um lote, em português simples (o detalhe técnico fica no título, ao passar o mouse).
+  function stopLabel(reason, sent) {
+    if (!reason) return null;
+    const r = String(reason);
+    if (/131048|131056|130429/.test(r)) return { text: 'Limite da Meta atingido' };
+    if (/131037/.test(r)) return { text: 'Nome do número aguardando aprovação' };
+    if (/131042|pagamento/i.test(r)) return { text: 'Problema de pagamento', bad: true };
+    if (/135000|131031|#368|desativad|restrit|bloquead|banid/i.test(r)) return { text: sent ? 'BM bloqueada pela Meta durante o envio' : 'BM bloqueada pela Meta', bad: true };
+    return { text: 'Parou: ' + r.replace(/^BM com problema:\s*/, '').replace(/\(#\d+\)\s*/, '').slice(0, 60), bad: !sent };
+  }
   const opBadge = (s) => ({ running: badge('Enviando', 'info'), waiting: badge('Na fila', 'off'), paused: badge('Pausada', 'warn'), done: badge('Concluída', 'ok'), canceled: badge('Cancelada', 'off'), error: badge('Erro', 'bad') })[s] || badge(s, 'off');
   function bar(parts) { const b = el('div', { class: 'bar' }); for (const [w, c] of parts) b.append(el('span', { style: `width:${w}%;background:${c}` })); return b; }
   const opsView = { list: [], tab: 'all' };
@@ -2613,10 +2623,11 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
     box.append(el('div', { id: 'replaceBox' }));
     const stats = el('div', { class: 'stats' });
     const metaOk = o.meta_checked_at && o.meta_sent != null;
-    [['Total', total], ['Na fila', (c.pending || 0) + (c.sending || 0)], ['Aceitas pela Meta', sent], ...(metaOk ? [['Enviadas (Meta)', o.meta_sent]] : []), ['Entregues', metaOk && o.meta_delivered > delivered ? o.meta_delivered : delivered], ['Lidas', c.read || 0], ['Falhas', c.failed || 0], ['Canceladas', c.skipped || 0], ...(d.reserve != null ? [['Na reserva', d.reserve]] : [])]
+    const fila1 = (c.pending || 0) + (c.sending || 0);
+    [['Leads', total], ...(fila1 ? [['Na fila', fila1]] : []), ['Enviadas', metaOk && !delivered ? o.meta_sent : sent], ['Entregues', metaOk && o.meta_delivered > delivered ? o.meta_delivered : delivered], ['Lidas', c.read || 0], ['Falhas', c.failed || 0], ...(d.reserve != null ? [['Na reserva', d.reserve]] : [])]
       .forEach(([l, v]) => stats.append(el('div', { class: 'stat' }, el('span', { class: 'small muted', text: l }), el('b', { text: num(v) }))));
     box.append(stats);
-    if (metaOk) box.append(el('div', { class: 'small muted', style: 'margin-top:6px', text: `Contagem oficial da Meta conferida em ${fmt(o.meta_checked_at)}. "Aceitas" é o que a Meta recebeu; "Enviadas" é o que ela realmente mandou.` }));
+    if (metaOk && !delivered) box.append(el('div', { class: 'small muted', style: 'margin-top:6px', text: `Enviadas e entregues pela contagem oficial da Meta, conferida em ${fmt(o.meta_checked_at)}.` }));
     if (o.status !== 'running' && o.status !== 'paused') { const lc = leftoverCard(d, id, o.name, { ...o, id }); if (lc) box.append(lc); }
     const metaLots = (d.group ? d.group.lots : []).filter((l) => l.meta_checked_at);
     if (metaLots.length) {
@@ -2678,7 +2689,8 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
     acts.append(el('button', { class: 'btn ghost', type: 'button', text: 'Fechar', onclick: () => { box.hidden = true; state.detailId = null; clearTimeout(state.timer); } }));
     head.append(acts); box.append(head);
     const stats = el('div', { class: 'stats' });
-    [['Total', total], ['Na fila', (c.pending || 0) + (c.sending || 0)], ['Aceitas pela Meta', sent], ['Entregues', delivered], ['Lidas', c.read || 0], ['Falhas', c.failed || 0], ['Canceladas', c.skipped || 0], ...(d.reserve != null ? [['Na reserva', d.reserve]] : [])]
+    const fila = (c.pending || 0) + (c.sending || 0);
+    [['Leads', total], ...(fila ? [['Na fila', fila]] : []), ['Enviadas', sent], ['Entregues', delivered], ['Lidas', c.read || 0], ['Falhas', c.failed || 0], ...(d.reserve != null ? [['Na reserva', d.reserve]] : [])]
       .forEach(([l, v]) => stats.append(el('div', { class: 'stat' }, el('span', { class: 'small muted', text: l }), el('b', { text: num(v) }))));
     box.append(stats);
     if (g.status !== 'running' && g.status !== 'paused') { const lc = leftoverCard({ ...d, leftover: g.leftover }, id, g.name, { ...g.lots[0], id }); if (lc) box.append(lc); }
@@ -2688,16 +2700,17 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
     const wrap = el('div', { class: 'wrap', style: 'overflow-x:auto' });
     const t = el('table');
     const hasMeta = g.lots.some((l) => l.meta_checked_at);
-    const hr = el('tr'); ['Lote', 'BM · número', 'Template', 'Total', 'Na fila', 'Aceitas', 'Entregues', 'Lidas', 'Falhas', ...(hasMeta ? ['Meta: env. / entr.'] : []), 'Status', ''].forEach((h) => hr.append(el('th', { text: h })));
+    const anyQueue = g.lots.some((l) => l.queued);
+    const hr = el('tr'); ['Lote', 'BM · número', 'Template', ...(anyQueue ? ['Na fila'] : []), 'Enviadas', 'Entregues', 'Lidas', 'Falhas', ...(hasMeta ? ['Meta: env. / entr.'] : []), 'Status', ''].forEach((h) => hr.append(el('th', { text: h })));
     t.append(el('thead', {}, hr));
     const tb = el('tbody');
     const pct = (a, b) => b ? ` (${Math.round(a / b * 100)}%)` : '';
     for (const l of g.lots) {
       const lotBtn = el('button', { class: 'link', type: 'button', text: 'Falhas', onclick: () => exportFailures(l.id, g.name + ' Lote ' + l.tag) });
-      tb.append(el('tr', {}, td(l.tag), td(`${(l.instance_name || '').split(' · ')[0]} · ${l.display_phone || ''}`), td(l.template_name || '—'), td(num(l.total)),
-        td(num(l.queued)), td(num(l.sent)), td(num(l.delivered) + pct(l.delivered, l.sent)), td(num(l.read)), td(num(l.failed) + pct(l.failed, l.total)),
+      tb.append(el('tr', {}, td(l.tag), td(`${(l.instance_name || '').split(' · ')[0]} · ${l.display_phone || ''}`), td(l.template_name || '—'),
+        ...(anyQueue ? [td(num(l.queued))] : []), td(num(l.sent)), td(num(l.delivered) + pct(l.delivered, l.sent)), td(num(l.read)), td(num(l.failed) + pct(l.failed, l.sent + l.failed)),
         ...(hasMeta ? [td(l.meta_checked_at ? num(l.meta_sent) + ' / ' + num(l.meta_delivered) : '—')] : []),
-        (() => { const x = el('td'); x.append(opBadge(l.status)); if (l.stop_reason) x.append(el('div', { class: 'small', style: 'color:var(--warn);max-width:240px;white-space:normal;margin-top:4px', text: 'Parado: ' + l.stop_reason + '. Os leads voltaram para a reserva.' })); return x; })(), (() => {
+        (() => { const x = el('td'); x.append(opBadge(l.status)); const sr = stopLabel(l.stop_reason, l.sent); if (sr) x.append(el('div', { class: 'small', style: 'color:' + (sr.bad ? 'var(--bad)' : 'var(--muted)') + ';max-width:220px;white-space:normal;margin-top:4px', title: l.stop_reason + ' · Os leads que não saíram voltaram para a reserva.', text: sr.text })); return x; })(), (() => {
           const x = el('td', { style: 'white-space:nowrap' }); if (l.failed) x.append(lotBtn);
           if (l.queued || l.failed) x.append(el('button', { class: 'link', type: 'button', style: 'margin-left:10px;font-weight:700', text: 'Substituir BM', onclick: () => replacePanel(l, g.lots, id) }));
           return x; })()));
