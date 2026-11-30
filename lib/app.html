@@ -2749,13 +2749,13 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
     const list = el('div', { class: 'stack', style: 'gap:6px' });
     const fields = el('div', { class: 'grid' });
     const phone = el('input', { type: 'tel', placeholder: 'Seu WhatsApp para o teste (ex.: 31999999999)', 'aria-label': 'Telefone de teste' });
-    const testBtn = el('button', { class: 'btn ghost', type: 'button', text: 'Enviar teste' });
+    const testBtn = el('button', { class: 'btn ghost', type: 'button', text: 'Enviar teste (opcional)' });
     const goTxt = 'Adicionar e disparar';
-    const goBtn = el('button', { class: 'btn primary', type: 'button', text: goTxt }); goBtn.disabled = true;
+    const goBtn = el('button', { class: 'btn primary', type: 'button', text: goTxt });
     const allBtn = el('button', { class: 'link', type: 'button', text: 'Marcar todas' });
     const msg = el('div', { class: 'small', role: 'status' });
     let tested = false;
-    const untest = () => { tested = false; goBtn.disabled = true; };
+    const untest = () => { tested = false; };
     const firstTpl = () => { for (const [, p] of picks) { const t = p.tpls.find((x) => String(x.id) === p.sel.value); if (t) return t; } return null; };
     const inp = (label, key, val, ph) => { const id = 'ad_' + key.replace(/\W/g, '_'); const x = el('input', { type: 'text', id, 'data-k': key, placeholder: ph || '' }); x.value = val || ''; x.oninput = untest; fields.append(el('div', {}, el('label', { for: id, text: label }), x)); return x; };
     function buildFields() {
@@ -2804,12 +2804,12 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
       }
       msg.className = ok === picks.size ? 'small okmsg' : 'small err';
       msg.innerHTML = ''; msg.append(el('div', { text: ok === picks.size ? `Testes aceitos pela Meta (${ok}). Confira no seu WhatsApp e dispare.` : 'Alguma BM falhou no teste. Desmarque ela ou troque o template.' }), ...out.map((t) => el('div', { text: t })));
-      tested = ok === picks.size; goBtn.disabled = !tested; testBtn.disabled = false;
+      tested = ok === picks.size; testBtn.disabled = false;
     };
     let armed = false;
     goBtn.onclick = async () => {
-      if (!tested) { msg.className = 'small err'; msg.textContent = 'Envie o teste antes de disparar.'; return; }
-      if (!armed) { armed = true; goBtn.textContent = `Confirmar: disparar a sobra em ${picks.size} BM(s)`; setTimeout(() => { armed = false; goBtn.textContent = goTxt; }, 6000); return; }
+      const miss = missing(); if (miss) { msg.className = 'small err'; msg.textContent = miss; return; }
+      if (!armed) { armed = true; goBtn.textContent = `Confirmar: disparar a sobra em ${picks.size} BM(s)${tested ? '' : ' sem teste'}`; setTimeout(() => { armed = false; goBtn.textContent = goTxt; }, 6000); return; }
       goBtn.disabled = true; testBtn.disabled = true; msg.className = 'small'; msg.textContent = 'Criando os lotes…';
       const out = []; let gid = null; let reserve = 0;
       for (const [iid, p] of picks) {
