@@ -626,6 +626,12 @@ async function ops(sql, req, body, a) {
     return { rows: await sql`select o.wamid, o.phone, o.text, o.status, o.error, o.created_at, i.display_phone, i.name from wa_outbound o
       left join wa_instances i on i.id = o.instance_id where o.text like '[Teste]%' and o.created_at > now() - interval '48 hours' order by o.created_at desc limit 100` };
   }
+  if (req.method === 'GET' && a === 'tail') {
+    // Últimos N aceitos pela ordem de envio (estimativa dos cortados pela Meta em operações sem relatório).
+    const id = int(req.query.id); const n = Math.min(int(req.query.n) || 0, 50000);
+    return { rows: await sql`select name, phone from wa_recipients where operation_id = ${id} and status in ('sent','delivered','read')
+      order by coalesce(sent_at, updated_at) desc, id desc limit ${n}` };
+  }
   if (req.method === 'GET' && a === 'failures') {
     const id = int(req.query.id);
     if (req.query.group) return { rows: await sql`select r.name, r.phone, r.error, o.tag from wa_recipients r join wa_operations o on o.id = r.operation_id
