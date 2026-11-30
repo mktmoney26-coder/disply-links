@@ -64,7 +64,8 @@ async function numberRows(sql) {
 
 async function bms(sql, req, body, a) {
   if (req.method === 'GET') {
-    return sql`select b.id, b.profile, b.name, b.bm_id, b.waba_ids, b.supplier, b.launched_at, b.active, b.last_check, b.last_error, b.created_at,
+    await garantiaCols(sql);
+    return sql`select b.id, b.profile, b.name, b.bm_id, b.waba_ids, b.supplier, b.launched_at, b.active, b.last_check, b.last_error, b.created_at, b.garantia,
         coalesce(w.c, 0)::int as contas, coalesce(n.c, 0)::int as numeros,
         coalesce(w.rejected, 0)::int as contas_reprovadas, coalesce(n.banned, 0)::int as numeros_banidos,
         coalesce(n.ativos, 0)::int as numeros_ativos, coalesce(n.flagged, 0)::int as numeros_sinalizados
@@ -75,6 +76,7 @@ async function bms(sql, req, body, a) {
           sum(case when status = 'CONNECTED' and coalesce(health, 'AVAILABLE') <> 'BLOCKED' then 1 else 0 end) as ativos,
           sum(case when status = 'FLAGGED' then 1 else 0 end) as flagged
         from as_numbers group by bm_ref) n on n.bm_ref = b.id
+      where b.removed_at is null
       order by b.active desc, b.name`;
   }
   if (req.method === 'POST' && a === 'create') {
@@ -186,6 +188,14 @@ async function bms(sql, req, body, a) {
       return { origem, destino, ...out };
     }
     if (a === 'delete') {
+      // BM em Garantia: sai da Gestão e do monitoramento, mas continua na aba Garantia (só some de lá ao tirar da garantia).
+      await garantiaCols(sql);
+      const [g] = await sql`select garantia from as_bms where id = ${id}`;
+      if (g && g.garantia) {
+        await sql`update as_bms set active = false, ready = false, removed_at = now() where id = ${id}`;
+        await logActivity(sql, `BM removida da Gestão (continua na Garantia): ${bm.name}`);
+        return { ok: true, kept_in_garantia: true };
+      }
       await sql`delete from as_templates where bm_ref = ${id}`;
       await sql`delete from as_numbers where bm_ref = ${id}`;
       await sql`delete from as_wabas where bm_ref = ${id}`;
@@ -240,6 +250,7 @@ async function garantiaCols(sql) {
   await sql`alter table as_bms add column if not exists garantia_note text`;
   await sql`alter table as_bms add column if not exists garantia_at timestamptz`;
   await sql`alter table as_bms add column if not exists garantia_sent_at timestamptz`;
+  await sql`alter table as_bms add column if not exists removed_at timestamptz`;
   garantiaReady = true;
 }
 async function gestao(sql, req, body, a) {
@@ -272,7 +283,20 @@ async function gestao(sql, req, body, a) {
     if (tag && !['sem_uso', 'caiu_tentando'].includes(tag)) throw new HttpError(400, 'Tag inválida.');
     const note = body.note == null ? null : String(body.note).slice(0, 300);
     if (tag) await sql`update as_bms set garantia = ${tag}, garantia_note = coalesce(${note}, garantia_note), garantia_at = coalesce(garantia_at, now()), ready = false where id = ${id}`;
-    else await sql`update as_bms set garantia = null, garantia_note = null, garantia_at = null, garantia_sent_at = null where id = ${id}`;
+    else {
+      const [x] = await sql`select removed_at from as_bms where id = ${id}`;
+      if (x && x.removed_at) {
+        // Já tinha sido removida da Gestão: sair da Garantia apaga de vez.
+        await sql`delete from as_templates where bm_ref = ${id}`;
+        await sql`delete from as_numbers where bm_ref = ${id}`;
+        await sql`delete from as_wabas where bm_ref = ${id}`;
+        await sql`delete from as_alerts where bm_ref = ${id}`;
+        await sql`delete from as_bms where id = ${id}`;
+        await logActivity(sql, 'BM apagada ao sair da Garantia (já tinha sido removida da Gestão)');
+        return { ok: true, deleted: true };
+      }
+      await sql`update as_bms set garantia = null, garantia_note = null, garantia_at = null, garantia_sent_at = null where id = ${id}`;
+    }
     if (body.sent != null) await sql`update as_bms set garantia_sent_at = ${body.sent ? new Date() : null} where id = ${id}`;
     const b = (await sql`select name from as_bms where id = ${id}`)[0];
     if (b) await logActivity(sql, tag ? `BM ${b.name} enviada para Garantia (${tag === 'caiu_tentando' ? 'caiu tentando disparar' : 'banida sem uso'})` : `BM ${b.name} retirada da Garantia`);
@@ -390,7 +414,7 @@ async function gestao(sql, req, body, a) {
   await sql`alter table as_bms add column if not exists token_b_enc text`;
   await sql`alter table as_bms add column if not exists matriz_b_paused_until timestamptz`;
   await sql`alter table as_bms add column if not exists matriz_b_pause_reason text`;
-  const bmsRows = await sql`select id, name, profile, bm_id, supplier, launched_at, created_at, last_check, last_error, review_at, manual_status, limit_tier, ready, matriz, matriz_role, matriz_paused_until, matriz_pause_reason, via_matriz, via_matriz_b, token_enc, token_b_enc, matriz_b_paused_until, restricted_until, appeal, garantia, garantia_note, garantia_at, garantia_sent_at from as_bms where active order by name`;
+  const bmsRows = await sql`select id, name, profile, bm_id, supplier, launched_at, created_at, last_check, last_error, review_at, manual_status, limit_tier, ready, matriz, matriz_role, matriz_paused_until, matriz_pause_reason, via_matriz, via_matriz_b, token_enc, token_b_enc, matriz_b_paused_until, restricted_until, appeal, garantia, garantia_note, garantia_at, garantia_sent_at, removed_at from as_bms where active or (garantia is not null and removed_at is not null) order by name`;
   const wabas = await sql`select * from as_wabas`;
   const nums = await sql`select n.*, i.id as instance_id, i.active as inst_active from as_numbers n left join wa_instances i on i.phone_number_id = n.phone_number_id`;
   const tpls = await sql`select bm_ref, waba_id, name, language, category, status, updated_at from as_templates order by name`;
@@ -459,7 +483,7 @@ async function gestao(sql, req, body, a) {
       manual: b.manual_status || null, ready: Boolean(b.ready) && !b.matriz, matriz: Boolean(b.matriz), matriz_role: b.matriz ? (b.matriz_role || 'A') : null, matriz_paused: b.matriz_paused_until && new Date(b.matriz_paused_until) > new Date() ? b.matriz_pause_reason || 'pausada' : null, via_matriz: b.via_matriz || null, via_matriz_b: b.via_matriz_b || null, robo_b: b.matriz ? (b.token_b_enc ? (b.matriz_b_paused_until && new Date(b.matriz_b_paused_until) > new Date() ? 'pausado' : 'ativo') : null) : null,
       restricted_until: b.restricted_until && new Date(b.restricted_until) > new Date() ? b.restricted_until : null, appeal: b.appeal || null,
       supplier: b.supplier || null, launched_at: b.launched_at || b.created_at || null,
-      garantia: b.garantia || null, garantia_note: b.garantia_note || null, garantia_at: b.garantia_at || null, garantia_sent_at: b.garantia_sent_at || null,
+      removed: Boolean(b.removed_at), garantia: b.garantia || null, garantia_note: b.garantia_note || null, garantia_at: b.garantia_at || null, garantia_sent_at: b.garantia_sent_at || null,
       wabas: ws.map((w) => ({ waba_id: w.waba_id, name: w.name, review_status: w.review_status, health: w.health })),
       numbers: ns.map((n) => ({ phone_number_id: n.phone_number_id, display_phone: n.display_phone, status: n.status, quality: n.quality, health: n.health,
         limit_tier: n.limit_tier, test: isTestPhone(n.display_phone), instance_id: n.instance_id, inst_active: n.inst_active, waba_id: n.waba_id,
