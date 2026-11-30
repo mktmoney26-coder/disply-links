@@ -306,6 +306,23 @@ async function gestao(sql, req, body, a) {
     if (b) await logActivity(sql, v ? `BM ${b.name} marcada como matriz (bloqueada para disparo)` : `BM ${b.name} deixou de ser matriz`);
     return { ok: true };
   }
+  if (req.method === 'PATCH' && a === 'matriz-b') {
+    // Robô B na mesma BM matriz: token do usuário do sistema do app criado pelo perfil DEV2 dentro da matriz.
+    const id = Number(body.id); if (!id) throw new HttpError(400, 'BM inválida.');
+    const [m] = await sql`select id, name, matriz from as_bms where id = ${id}`;
+    if (!m || !m.matriz) throw new HttpError(400, 'Esta BM não é matriz.');
+    await sql`alter table as_bms add column if not exists token_b_enc text`;
+    if (body.token === null) { await sql`update as_bms set token_b_enc = null where id = ${id}`; return { ok: true }; }
+    const tok = String(body.token || '').trim(); if (tok.length < 50) throw new HttpError(400, 'Cole o token do robô B.');
+    let info;
+    try { info = (await require('../lib/meta').graph(`/debug_token?input_token=${encodeURIComponent(tok)}`, tok)).data || {}; }
+    catch (e) { throw new HttpError(400, 'Token não aceito pela Meta: ' + e.message); }
+    if (!info.is_valid) throw new HttpError(400, 'Token inválido.');
+    await sql`update as_bms set token_b_enc = ${encrypt(tok)}, matriz_b_paused_until = null, matriz_b_pause_reason = null where id = ${id}`;
+    await logActivity(sql, `Robô B (DEV2) cadastrado na matriz ${m.name}`);
+    const link = await require('../lib/matriz').linkMatriz(sql, id);
+    return { ok: true, app_id: info.app_id, expira: info.expires_at || 0, link };
+  }
   if (req.method === 'PATCH' && a === 'mark') {
     const id = Number(body.id); if (!id) throw new HttpError(400, 'BM inválida.');
     const v = body.status === 'restrita' ? 'restrita' : null;
@@ -370,7 +387,10 @@ async function gestao(sql, req, body, a) {
   await sql`alter table as_bms add column if not exists restricted_until timestamptz`;
   await sql`alter table as_bms add column if not exists appeal text`;
   await garantiaCols(sql);
-  const bmsRows = await sql`select id, name, profile, bm_id, supplier, launched_at, created_at, last_check, last_error, review_at, manual_status, limit_tier, ready, matriz, matriz_role, matriz_paused_until, matriz_pause_reason, via_matriz, via_matriz_b, token_enc, restricted_until, appeal, garantia, garantia_note, garantia_at, garantia_sent_at from as_bms where active order by name`;
+  await sql`alter table as_bms add column if not exists token_b_enc text`;
+  await sql`alter table as_bms add column if not exists matriz_b_paused_until timestamptz`;
+  await sql`alter table as_bms add column if not exists matriz_b_pause_reason text`;
+  const bmsRows = await sql`select id, name, profile, bm_id, supplier, launched_at, created_at, last_check, last_error, review_at, manual_status, limit_tier, ready, matriz, matriz_role, matriz_paused_until, matriz_pause_reason, via_matriz, via_matriz_b, token_enc, token_b_enc, matriz_b_paused_until, restricted_until, appeal, garantia, garantia_note, garantia_at, garantia_sent_at from as_bms where active order by name`;
   const wabas = await sql`select * from as_wabas`;
   const nums = await sql`select n.*, i.id as instance_id, i.active as inst_active from as_numbers n left join wa_instances i on i.phone_number_id = n.phone_number_id`;
   const tpls = await sql`select bm_ref, waba_id, name, language, category, status, updated_at from as_templates order by name`;
@@ -432,7 +452,7 @@ async function gestao(sql, req, body, a) {
       free_from: first ? new Date(new Date(first).getTime() + 86400000).toISOString() : null,
       detail: [restrictedW && restrictedW.restriction, details].filter(Boolean).join('\n') || null,
       payment_ok: !(pay && !usable.length),
-      manual: b.manual_status || null, ready: Boolean(b.ready) && !b.matriz, matriz: Boolean(b.matriz), matriz_role: b.matriz ? (b.matriz_role || 'A') : null, matriz_paused: b.matriz_paused_until && new Date(b.matriz_paused_until) > new Date() ? b.matriz_pause_reason || 'pausada' : null, via_matriz: b.via_matriz || null, via_matriz_b: b.via_matriz_b || null,
+      manual: b.manual_status || null, ready: Boolean(b.ready) && !b.matriz, matriz: Boolean(b.matriz), matriz_role: b.matriz ? (b.matriz_role || 'A') : null, matriz_paused: b.matriz_paused_until && new Date(b.matriz_paused_until) > new Date() ? b.matriz_pause_reason || 'pausada' : null, via_matriz: b.via_matriz || null, via_matriz_b: b.via_matriz_b || null, robo_b: b.matriz ? (b.token_b_enc ? (b.matriz_b_paused_until && new Date(b.matriz_b_paused_until) > new Date() ? 'pausado' : 'ativo') : null) : null,
       restricted_until: b.restricted_until && new Date(b.restricted_until) > new Date() ? b.restricted_until : null, appeal: b.appeal || null,
       supplier: b.supplier || null, launched_at: b.launched_at || b.created_at || null,
       garantia: b.garantia || null, garantia_note: b.garantia_note || null, garantia_at: b.garantia_at || null, garantia_sent_at: b.garantia_sent_at || null,

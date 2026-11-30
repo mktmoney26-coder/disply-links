@@ -164,6 +164,8 @@ module.exports = async (req, res) => {
         for (const m of value.messages || []) {
           const phone = normalizePhone(m.from) || String(m.from); // mesmo formato das listas (com o nono dígito)
           const md = ['image', 'video', 'audio', 'voice', 'document', 'sticker'].includes(m.type) ? (m[m.type] || {}) : {};
+          // O mesmo evento pode chegar pelos dois apps da matriz (robô A e robô B): grava a resposta uma vez só.
+          if (m.id && (await sql`select 1 from wa_inbound where wamid = ${m.id} limit 1`).length) continue;
           await sql`insert into wa_inbound (instance_id, phone, name, text, wamid, msg_type, media_id, media_mime)
             values (${inst.id}, ${phone}, ${names[m.from] || null}, ${describeMessage(m).slice(0, 4000)}, ${m.id}, ${String(m.type || 'text')},
                     ${md.id || null}, ${md.mime_type || null})`;

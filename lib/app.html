@@ -4326,6 +4326,21 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
     acts.append(upd, el('a', { class: 'btn ghost', href: metaUrl(b, 'message_templates'), target: '_blank', rel: 'noopener', text: 'Templates na Meta' }),
       el('a', { class: 'btn ghost', href: metaUrl(b, 'overview'), target: '_blank', rel: 'noopener', text: 'Abrir na Meta' }));
     const setMatriz = (v) => post('r=gestao&a=matriz', { id: b.id, matriz: v }, 'PATCH').then(() => loadGestao()).catch((e) => alertBox(e.message));
+    if (b.matriz) {
+      // Robô B (DEV2) na mesma matriz: o usuário cola o token do usuário do sistema do app B.
+      const rb = el('div', { class: 'row', style: 'gap:8px;width:100%;align-items:center;flex-wrap:wrap' });
+      const st = el('span', { class: b.robo_b === 'ativo' ? 'gs-ok' : b.robo_b === 'pausado' ? 'gs-no' : 'gs-mid', text: b.robo_b === 'ativo' ? 'Robô B (DEV2) ativo' : b.robo_b === 'pausado' ? 'Robô B pausado' : 'Sem robô B (DEV2)' });
+      const inp = el('input', { type: 'password', placeholder: 'Cole o token do robô B (app do DEV2)', 'aria-label': 'Token do robô B', style: 'flex:1;min-width:220px' });
+      const msgB = el('span', { class: 'small', role: 'status' });
+      const save = el('button', { type: 'button', class: 'btn ghost', text: b.robo_b ? 'Trocar token do robô B' : 'Salvar robô B' });
+      save.onclick = async () => {
+        save.disabled = true; msgB.className = 'small'; msgB.textContent = 'Conferindo com a Meta…';
+        try { const r = await post('r=gestao&a=matriz-b', { id: b.id, token: inp.value.trim() }, 'PATCH'); msgB.className = 'small okmsg'; msgB.textContent = `Robô B salvo (app ${r.app_id}). Ligado em ${r.link && r.link.ligadas || 0} BM(s).`; inp.value = ''; setTimeout(loadGestao, 1500); }
+        catch (err) { msgB.className = 'small err'; msgB.textContent = err.message; } finally { save.disabled = false; }
+      };
+      rb.append(st, inp, save, msgB);
+      box.append(rb);
+    }
     if (b.matriz) acts.append(el('button', { type: 'button', class: 'btn ghost', text: 'Deixar de ser matriz', onclick: () => { if (confirm('Esta BM deixa de ser matriz e poderá voltar a disparar. Continuar?')) setMatriz(false); } }));
     else {
       acts.append(el('button', { type: 'button', class: 'btn ghost', text: 'Marcar como matriz A', onclick: () => { if (confirm('Matriz A (principal): recebe os relatórios e dispara pelas BMs parceiras do lote. Ela mesma fica bloqueada para disparo. Continuar?')) post('r=gestao&a=matriz', { id: b.id, matriz: true, role: 'A' }, 'PATCH').then(() => loadGestao()).catch((e) => alertBox(e.message)); } }));
