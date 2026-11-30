@@ -2730,7 +2730,103 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
   }
   // ================= SUBSTITUIR A BM DE UM LOTE =================
   // Escolhe outra BM, monta o template, manda um teste e só então transfere o que falta do lote.
+  // Terminar a operação em várias BMs de uma vez: cada BM marcada vira um lote que divide a sobra com os outros.
+  async function addPanel(lot, lots, detailId) {
+    clearTimeout(state.timer); state.replacing = true;
+    const box = $('replaceBox'); if (!box) return; box.innerHTML = '';
+    const card = el('div', { class: 'card stack', style: 'margin-top:14px;border:2px solid var(--accent)' });
+    box.append(card); card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const close = () => { state.replacing = false; box.innerHTML = ''; openDetail(detailId); };
+    card.append(el('div', { class: 'row', style: 'justify-content:space-between' },
+      el('h3', { style: 'margin:0', text: 'Adicionar BMs para terminar a operação' }),
+      el('button', { class: 'btn ghost', type: 'button', text: 'Fechar', onclick: close })));
+    card.append(el('p', { class: 'small muted', style: 'margin:0', text: `Marque uma ou mais BMs. Elas dividem os ${num(lot.leftover || 0)} lead(s) que sobraram, sem repetir contato, e cada uma dispara até terminar ou até a Meta cortar.` }));
+    const inGroup = new Set(lots.filter((l) => ['running', 'paused', 'waiting'].includes(l.status)).map((l) => l.instance_id));
+    const cands = state.instances.filter((i) => i.active && i.bm_ready && !inGroup.has(i.id));
+    if (!cands.length) { card.append(el('p', { class: 'small err', text: 'Nenhuma BM disponível em BMs prontas.' })); return; }
+    let oldVars = {}; try { oldVars = typeof lot.body_vars === 'string' ? JSON.parse(lot.body_vars || '{}') : (lot.body_vars || {}); } catch (e) {}
+    const picks = new Map(); // instance_id -> { tpls, sel }
+    const list = el('div', { class: 'stack', style: 'gap:6px' });
+    const fields = el('div', { class: 'grid' });
+    const phone = el('input', { type: 'tel', placeholder: 'Seu WhatsApp para o teste (ex.: 31999999999)', 'aria-label': 'Telefone de teste' });
+    const testBtn = el('button', { class: 'btn ghost', type: 'button', text: 'Enviar teste' });
+    const goTxt = 'Adicionar e disparar';
+    const goBtn = el('button', { class: 'btn primary', type: 'button', text: goTxt }); goBtn.disabled = true;
+    const allBtn = el('button', { class: 'link', type: 'button', text: 'Marcar todas' });
+    const msg = el('div', { class: 'small', role: 'status' });
+    let tested = false;
+    const untest = () => { tested = false; goBtn.disabled = true; };
+    const firstTpl = () => { for (const [, p] of picks) { const t = p.tpls.find((x) => String(x.id) === p.sel.value); if (t) return t; } return null; };
+    const inp = (label, key, val, ph) => { const id = 'ad_' + key.replace(/\W/g, '_'); const x = el('input', { type: 'text', id, 'data-k': key, placeholder: ph || '' }); x.value = val || ''; x.oninput = untest; fields.append(el('div', {}, el('label', { for: id, text: label }), x)); return x; };
+    function buildFields() {
+      const keep = {}; fields.querySelectorAll('[data-k]').forEach((x) => { keep[x.dataset.k] = x.value; });
+      fields.innerHTML = ''; untest();
+      const t = firstTpl(); if (!t) return;
+      const info = t.info; const pre = (k, v) => (k in keep ? keep[k] : v);
+      if (info.needsMedia) inp(info.headerType === 'VIDEO' ? 'Link do vídeo (https://)' : info.headerType === 'DOCUMENT' ? 'Link do PDF (https://)' : 'Link da imagem (https://)', '_media', pre('_media', /^https:/.test(lot.header_value || '') ? lot.header_value : ''), 'https://…');
+      if (info.headerType === 'TEXT' && info.headerVars.length) inp('Variável do cabeçalho', '_header', pre('_header', /^https:/.test(lot.header_value || '') ? '' : lot.header_value));
+      for (const v of info.bodyVars) inp(`Variável {{${v}}}`, v, pre(v, oldVars[v] || ''), '{nome} usa o nome do contato');
+      if (info.dynamicButton) inp('Final do link do botão', '_btn', pre('_btn', lot.button_param || ''));
+      if (info.copyCode) inp('Código da oferta', '_cupom', pre('_cupom', oldVars._cupom || ''));
+    }
+    for (const i of cands) {
+      const cb = el('input', { type: 'checkbox', 'aria-label': i.bm || i.name });
+      const tsel = el('select', { 'aria-label': 'Template', hidden: '' });
+      tsel.onchange = buildFields;
+      cb.onchange = async () => {
+        if (!cb.checked) { picks.delete(i.id); tsel.hidden = true; buildFields(); return; }
+        tsel.hidden = false; tsel.innerHTML = '<option value="">Carregando…</option>';
+        let tpls = []; try { tpls = (await templatesOf(i.id)).filter(tplOk); } catch (e) { tsel.innerHTML = '<option value="">Erro ao carregar templates</option>'; return; }
+        tsel.innerHTML = ''; tsel.append(el('option', { value: '', text: tpls.length ? 'Escolha o template…' : 'Nenhum template aprovado nesta BM' }));
+        for (const t of tpls) tsel.append(el('option', { value: String(t.id), text: tplLabel(t) }));
+        const same = tpls.find((t) => t.name === lot.template_name) || (tpls.length === 1 ? tpls[0] : null); if (same) tsel.value = String(same.id);
+        if (cb.checked) { picks.set(i.id, { tpls, sel: tsel, name: i.bm || i.name }); buildFields(); }
+      };
+      list.append(el('label', { class: 'row', style: 'gap:10px;align-items:center;flex-wrap:wrap' }, cb,
+        el('span', { style: 'min-width:260px', text: `${i.bm || i.name}${i.display_phone ? ' · ' + i.display_phone : ''}${i.limit_tier ? ' · limite ' + String(i.limit_tier).replace('TIER_', '') : ''}` }), tsel));
+    }
+    allBtn.onclick = () => { list.querySelectorAll('input[type=checkbox]').forEach((c) => { if (!c.checked) { c.checked = true; c.onchange(); } }); };
+    const payloadFor = (iid) => {
+      const p = picks.get(iid); const t = p.tpls.find((x) => String(x.id) === p.sel.value);
+      const val = (k) => { const x = fields.querySelector(`[data-k="${k}"]`); return x ? x.value.trim() : ''; };
+      const vars = {}; if (t) { for (const v of t.info.bodyVars) vars[v] = val(v); if (t.info.copyCode) vars._cupom = val('_cupom'); }
+      return { instance_id: iid, template_id: t ? t.id : null, header_value: t && t.info.needsMedia ? val('_media') : val('_header'), body_vars: vars, button_param: val('_btn'), name_fallback: lot.name_fallback || 'cliente' };
+    };
+    const missing = () => { if (!picks.size) return 'Marque pelo menos uma BM.'; for (const [, p] of picks) if (!p.sel.value) return `Escolha o template da BM ${p.name}.`; return ''; };
+    testBtn.onclick = async () => {
+      const m = missing(); if (m) { msg.className = 'small err'; msg.textContent = m; return; }
+      if (!phone.value.trim()) { msg.className = 'small err'; msg.textContent = 'Digite o telefone para o teste.'; return; }
+      testBtn.disabled = true; msg.className = 'small'; msg.textContent = 'Enviando um teste de cada BM…';
+      const out = []; let ok = 0;
+      for (const [iid, p] of picks) {
+        try { await post('r=ops&a=test', { ...payloadFor(iid), phone: phone.value.trim(), sample: { name: 'Teste' } }); out.push(`✓ ${p.name}`); ok++; }
+        catch (err) { out.push(`✗ ${p.name}: ${err.message}`); }
+      }
+      msg.className = ok === picks.size ? 'small okmsg' : 'small err';
+      msg.innerHTML = ''; msg.append(el('div', { text: ok === picks.size ? `Testes aceitos pela Meta (${ok}). Confira no seu WhatsApp e dispare.` : 'Alguma BM falhou no teste. Desmarque ela ou troque o template.' }), ...out.map((t) => el('div', { text: t })));
+      tested = ok === picks.size; goBtn.disabled = !tested; testBtn.disabled = false;
+    };
+    let armed = false;
+    goBtn.onclick = async () => {
+      if (!tested) { msg.className = 'small err'; msg.textContent = 'Envie o teste antes de disparar.'; return; }
+      if (!armed) { armed = true; goBtn.textContent = `Confirmar: disparar a sobra em ${picks.size} BM(s)`; setTimeout(() => { armed = false; goBtn.textContent = goTxt; }, 6000); return; }
+      goBtn.disabled = true; testBtn.disabled = true; msg.className = 'small'; msg.textContent = 'Criando os lotes…';
+      const out = []; let gid = null; let reserve = 0;
+      for (const [iid, p] of picks) {
+        try { const r = await post('r=ops&a=add-lot', { ...payloadFor(iid), id: lot.id }); gid = r.group_id; reserve = r.reserve; out.push(`✓ Lote ${r.tag} · ${p.name}`); }
+        catch (err) { out.push(`✗ ${p.name}: ${err.message}`); }
+      }
+      msg.className = gid ? 'small okmsg' : 'small err';
+      msg.innerHTML = ''; msg.append(el('div', { text: gid ? `Pronto: as BMs começaram a disparar os ${num(reserve)} lead(s) que sobraram.` : 'Nenhum lote foi criado.' }), ...out.map((t) => el('div', { text: t })));
+      if (gid) setTimeout(() => { state.replacing = false; box.innerHTML = ''; openDetail(gid); loadOps(); }, 2500);
+      else { goBtn.disabled = false; testBtn.disabled = false; }
+    };
+    card.append(el('div', { class: 'row', style: 'justify-content:space-between' }, el('label', { text: 'BMs' }), allBtn), list, fields,
+      el('div', { class: 'row' }, phone, testBtn, goBtn), msg);
+  }
+
   async function replacePanel(lot, lots, detailId, mode) {
+    if (mode === 'add') return addPanel(lot, lots, detailId);
     const add = mode === 'add';
     clearTimeout(state.timer); state.replacing = true;
     const box = $('replaceBox'); if (!box) return; box.innerHTML = '';
