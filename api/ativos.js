@@ -274,7 +274,9 @@ async function gestao(sql, req, body, a) {
     const id = Number(body.id); if (!id) throw new HttpError(400, 'BM inválida.');
     const v = body.matriz !== false;
     const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 120) : null;
-    await sql`update as_bms set matriz = ${v}, ready = case when ${v} then false else ready end, name = coalesce(${name}, name) where id = ${id}`;
+    const role = body.role === 'B' ? 'B' : body.role === 'A' ? 'A' : null;
+    await sql`update as_bms set matriz = ${v}, ready = case when ${v} then false else ready end, name = coalesce(${name}, name),
+      matriz_role = coalesce(${role}, matriz_role, 'A') where id = ${id}`;
     const b = (await sql`select name from as_bms where id = ${id}`)[0];
     if (b) await logActivity(sql, v ? `BM ${b.name} marcada como matriz (bloqueada para disparo)` : `BM ${b.name} deixou de ser matriz`);
     return { ok: true };
@@ -342,7 +344,7 @@ async function gestao(sql, req, body, a) {
   }
   await sql`alter table as_bms add column if not exists restricted_until timestamptz`;
   await sql`alter table as_bms add column if not exists appeal text`;
-  const bmsRows = await sql`select id, name, profile, bm_id, last_check, last_error, review_at, manual_status, limit_tier, ready, matriz, token_enc, restricted_until, appeal from as_bms where active order by name`;
+  const bmsRows = await sql`select id, name, profile, bm_id, last_check, last_error, review_at, manual_status, limit_tier, ready, matriz, matriz_role, matriz_paused_until, matriz_pause_reason, via_matriz, via_matriz_b, token_enc, restricted_until, appeal from as_bms where active order by name`;
   const wabas = await sql`select * from as_wabas`;
   const nums = await sql`select n.*, i.id as instance_id, i.active as inst_active from as_numbers n left join wa_instances i on i.phone_number_id = n.phone_number_id`;
   const tpls = await sql`select bm_ref, waba_id, name, language, category, status, updated_at from as_templates order by name`;
@@ -404,7 +406,7 @@ async function gestao(sql, req, body, a) {
       free_from: first ? new Date(new Date(first).getTime() + 86400000).toISOString() : null,
       detail: [restrictedW && restrictedW.restriction, details].filter(Boolean).join('\n') || null,
       payment_ok: !(pay && !usable.length),
-      manual: b.manual_status || null, ready: Boolean(b.ready) && !b.matriz, matriz: Boolean(b.matriz),
+      manual: b.manual_status || null, ready: Boolean(b.ready) && !b.matriz, matriz: Boolean(b.matriz), matriz_role: b.matriz ? (b.matriz_role || 'A') : null, matriz_paused: b.matriz_paused_until && new Date(b.matriz_paused_until) > new Date() ? b.matriz_pause_reason || 'pausada' : null, via_matriz: b.via_matriz || null, via_matriz_b: b.via_matriz_b || null,
       restricted_until: b.restricted_until && new Date(b.restricted_until) > new Date() ? b.restricted_until : null, appeal: b.appeal || null,
       wabas: ws.map((w) => ({ waba_id: w.waba_id, name: w.name, review_status: w.review_status, health: w.health })),
       numbers: ns.map((n) => ({ phone_number_id: n.phone_number_id, display_phone: n.display_phone, status: n.status, quality: n.quality, health: n.health,

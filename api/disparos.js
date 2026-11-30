@@ -766,13 +766,14 @@ async function ops(sql, req, body, a) {
     }
     // Teste com o crachá (token) de outra BM, ex.: o robô da BM matriz enviando pelo número de uma BM parceira.
     const st = await require('../lib/matriz').sendTokenFor(sql, inst);
-    let token = st.token; let fallback = st.fallback;
+    let token = st.token;
     if (body.via_bm) {
       const [vb] = await sql`select token_enc from as_bms where id = ${int(body.via_bm)}`;
       if (!vb) bad('BM do token não encontrada.');
       token = decrypt(vb.token_enc);
     }
-    const r = await sendOne({ op, tpl, info, inst, token, fallback: body.via_bm ? null : fallback }, { name: str(sample.name, 120), phone });
+    const r = await sendOne({ op, tpl, info, inst, token, matriz: body.via_bm ? null : st.matriz, chain: body.via_bm ? [] : st.chain,
+      onBlocked: (id, msg) => require('../lib/matriz').pauseMatriz(sql, id, msg).catch(() => {}) }, { name: str(sample.name, 120), phone });
     if (!r.ok) bad('A Meta recusou o teste: ' + r.error);
     await logTest(sql, inst.id, phone, tpl.name, r);
     return { ok: true, wamid: r.wamid };

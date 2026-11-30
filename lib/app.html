@@ -4093,7 +4093,8 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
     }
     tr.append(av);
     const act = el('td', { style: 'text-align:right;white-space:nowrap' });
-    if (b.matriz) act.append(el('span', { class: 'gs-ok', style: 'margin-right:10px;background:#ede9fe;color:#5b21b6', title: 'Recebe os relatórios das BMs parceiras. Nunca dispara.', text: 'Matriz · não dispara' }));
+    if (b.matriz) act.append(el('span', { class: 'gs-ok', style: 'margin-right:10px;' + (b.matriz_paused ? 'background:#fee2e2;color:#991b1b' : 'background:#ede9fe;color:#5b21b6'), title: b.matriz_paused ? 'App bloqueado pela Meta: ' + b.matriz_paused + '. Os disparos seguem pela outra central.' : 'Recebe os relatórios e dispara pelos números das BMs parceiras (robô). Ela mesma nunca dispara.', text: (b.matriz_role === 'B' ? 'Matriz B (espera)' : 'Matriz A (principal)') + (b.matriz_paused ? ' · pausada' : '') }));
+    else if (b.via_matriz || b.via_matriz_b) act.append(el('span', { class: 'gs-ok', style: 'margin-right:10px;background:#ecfeff;color:#155e75', title: 'Dispara e recebe relatório pela matriz do lote', text: 'Na matriz' + (b.via_matriz && b.via_matriz_b ? ' A+B' : b.via_matriz ? ' A' : ' B') }));
     else if (b.ready) act.append(el('span', { class: 'gs-ok', style: 'margin-right:10px', title: 'Está em BMs prontas', text: 'Pronta' }));
     else if (['apta', 'limite'].includes(b.status)) act.append(el('button', { type: 'button', class: 'btn primary', style: 'min-height:32px;padding:4px 12px;font-size:13px;margin-right:8px', text: '→ Prontas', onclick: (e) => { e.stopPropagation(); setReady(b, true); } }));
     if (['restrita', 'banida'].includes(b.status)) {
@@ -4159,7 +4160,10 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
       el('a', { class: 'btn ghost', href: metaUrl(b, 'overview'), target: '_blank', rel: 'noopener', text: 'Abrir na Meta' }));
     const setMatriz = (v) => post('r=gestao&a=matriz', { id: b.id, matriz: v }, 'PATCH').then(() => loadGestao()).catch((e) => alertBox(e.message));
     if (b.matriz) acts.append(el('button', { type: 'button', class: 'btn ghost', text: 'Deixar de ser matriz', onclick: () => { if (confirm('Esta BM deixa de ser matriz e poderá voltar a disparar. Continuar?')) setMatriz(false); } }));
-    else acts.append(el('button', { type: 'button', class: 'btn ghost', text: 'Marcar como matriz', onclick: () => { if (confirm('A BM matriz recebe os relatórios das parceiras e fica bloqueada para disparo. Continuar?')) setMatriz(true); } }));
+    else {
+      acts.append(el('button', { type: 'button', class: 'btn ghost', text: 'Marcar como matriz A', onclick: () => { if (confirm('Matriz A (principal): recebe os relatórios e dispara pelas BMs parceiras do lote. Ela mesma fica bloqueada para disparo. Continuar?')) post('r=gestao&a=matriz', { id: b.id, matriz: true, role: 'A' }, 'PATCH').then(() => loadGestao()).catch((e) => alertBox(e.message)); } }));
+      acts.append(el('button', { type: 'button', class: 'btn ghost', text: 'Marcar como matriz B', onclick: () => { if (confirm('Matriz B (espera): assume os disparos e relatórios se a matriz A for bloqueada. Continuar?')) post('r=gestao&a=matriz', { id: b.id, matriz: true, role: 'B' }, 'PATCH').then(() => loadGestao()).catch((e) => alertBox(e.message)); } }));
+    }
     if (b.matriz) {}
     else if (b.ready) acts.append(el('button', { type: 'button', class: 'btn ghost', text: 'Tirar das BMs prontas', onclick: () => setReady(b, false) }));
     else if (['apta', 'limite'].includes(b.status)) acts.append(el('button', { type: 'button', class: 'btn ghost', text: 'Mandar para BMs prontas', onclick: () => setReady(b, true) }));
