@@ -532,6 +532,7 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
           <a href="#gestao" data-view="gestao">Gestão de BMs <span class="count" id="restrBadge" hidden></span><span id="gsBadge" hidden></span></a>
           <a href="#lote" data-view="lote">Importar BMs em lote</a>
           <a href="#prontas" data-view="prontas">BMs prontas <span class="count" id="prBadge" hidden></span></a>
+          <a href="#garantia" data-view="garantia">Garantia <span class="count" id="gaBadge" hidden></span></a>
           <a href="#nv" data-view="nv">Comprar números</a>
           <a href="#saude" data-view="saude">Templates <span class="count" id="tplBadge" hidden></span></a>
           <a href="#alertas" data-view="alertas">Alertas <span class="count" id="alertBadge" hidden></span></a>
@@ -969,6 +970,19 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
           <tbody id="prRows"><tr><td colspan="6" class="muted">Carregando…</td></tr></tbody>
         </table></div></div>
         <p class="small muted" id="prInfo" style="margin:0"></p>
+      </div>
+
+      <div class="view" id="view-garantia" hidden>
+        <div class="row" style="justify-content:space-between">
+          <p class="small muted" style="margin:0;max-width:640px">BMs banidas para pedir garantia ao fornecedor. A tag mostra se a BM caiu sem nunca disparar ou se caiu na tentativa de disparo (0 mensagens enviadas). Ao entrar aqui a BM sai de BMs prontas.</p>
+          <div class="row"><button class="btn ghost" type="button" id="gaCopy">Copiar lista</button><button class="btn ghost" type="button" id="gaCsv">Baixar CSV</button></div>
+        </div>
+        <div class="row" id="gaFilters"></div>
+        <div class="card" style="padding:0"><div class="gs-wrap"><table class="gs-table">
+          <thead><tr><th>BM</th><th>ID da BM</th><th>Perfil</th><th>Fornecedor</th><th>Entrou em</th><th>Na garantia desde</th><th>Tag</th><th>Fornecedor avisado</th><th></th></tr></thead>
+          <tbody id="gaRows"><tr><td colspan="9" class="muted">Carregando…</td></tr></tbody>
+        </table></div></div>
+        <span class="small" id="gaMsg" role="status"></span>
       </div>
 
       <div class="view" id="view-nv" hidden>
@@ -3566,7 +3580,7 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
   // ---------- Navegação ----------
   const VIEWS = {
     inicio: ['Visão geral', ''], ops: ['Operações', 'Disparos'], inbox: ['Inbox', 'Disparos'], lists: ['Listas de contatos', 'Disparos'],
-    tpl: ['Templates', 'Disparos'], inst: ['Instâncias', 'Disparos'], bms: ['Cadastro de BMs', 'Ativos Meta'], gestao: ['Gestão de BMs', 'Ativos Meta'], prontas: ['BMs prontas', 'Ativos Meta'], lote: ['Importar BMs em lote', 'Ativos Meta'], nv: ['Comprar números', 'Ativos Meta · Número Virtual'], numeros: ['Números', 'Ativos Meta'],
+    tpl: ['Templates', 'Disparos'], inst: ['Instâncias', 'Disparos'], bms: ['Cadastro de BMs', 'Ativos Meta'], gestao: ['Gestão de BMs', 'Ativos Meta'], prontas: ['BMs prontas', 'Ativos Meta'], garantia: ['Garantia', 'Ativos Meta'], lote: ['Importar BMs em lote', 'Ativos Meta'], nv: ['Comprar números', 'Ativos Meta · Número Virtual'], numeros: ['Números', 'Ativos Meta'],
     saude: ['Templates', 'Ativos Meta'], tplnovo: ['Criar template', 'Ativos Meta · Templates'], alertas: ['Alertas', 'Ativos Meta'], links: ['Links', 'Links'], dominios: ['Domínios', 'Links'],
     config: ['Configurações', 'Sistema'], historico: ['Histórico', 'Sistema']
   };
@@ -3591,6 +3605,7 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
     if (view === 'bms') loadBms();
     if (view === 'gestao') loadGestao();
     if (view === 'prontas') loadProntas();
+    if (view === 'garantia') loadGarantia();
     if (window.DisplyLote) window.DisplyLote.show(view === 'lote');
     if (view === 'nv') { (gs.list.length ? Promise.resolve() : api('r=gestao').then((d) => { gs.list = d.bms; }).catch(() => {})).then(loadNv); } else clearTimeout(nv.timer);
     if (view === 'numeros') loadNumbers();
@@ -4075,6 +4090,48 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
     }
   }
 
+  // ---------- Garantia (BMs banidas para devolver ao fornecedor) ----------
+  const GA_TAG = { sem_uso: ['Banida sem uso', 'ok'], caiu_tentando: ['Caiu tentando disparar · 0 enviadas', 'warn'] };
+  let gaFilter = 'all';
+  async function setGarantia(b, body) {
+    try { await post('r=gestao&a=garantia', { id: b.id, ...body }, 'PATCH'); } catch (err) { alertBox(err.message); return false; }
+    const d = await api('r=gestao').catch(() => null); if (d) gs.list = d.bms;
+    count('gaBadge', gs.list.filter((x) => x.garantia && !x.garantia_sent_at).length);
+    if (current === 'garantia') renderGarantia(); else if (current === 'gestao') renderGestao();
+    return true;
+  }
+  async function loadGarantia() {
+    try { const d = await api('r=gestao'); gs.list = d.bms; } catch (err) { $('gaRows').innerHTML = ''; empty($('gaRows'), 9, err.message); return; }
+    renderGarantia();
+  }
+  const gaList = () => gs.list.filter((b) => b.garantia && (gaFilter === 'all' || (gaFilter === 'pend' ? !b.garantia_sent_at : gaFilter === b.garantia))).sort((a, c) => (a.garantia || '').localeCompare(c.garantia || '') || a.name.localeCompare(c.name));
+  function renderGarantia() {
+    const all = gs.list.filter((b) => b.garantia);
+    count('gaBadge', all.filter((x) => !x.garantia_sent_at).length);
+    const f = $('gaFilters'); f.innerHTML = '';
+    for (const [k, t] of [['all', `Todas (${all.length})`], ['sem_uso', `Banida sem uso (${all.filter((b) => b.garantia === 'sem_uso').length})`], ['caiu_tentando', `Caiu tentando disparar (${all.filter((b) => b.garantia === 'caiu_tentando').length})`], ['pend', `Fornecedor não avisado (${all.filter((b) => !b.garantia_sent_at).length})`]])
+      f.append(el('button', { type: 'button', class: 'chip', 'aria-pressed': String(gaFilter === k), style: gaFilter === k ? 'background:#0f9d77;color:#fff;border-color:transparent;font-weight:600' : '', text: t, onclick: () => { gaFilter = k; renderGarantia(); } }));
+    const tb = $('gaRows'); tb.innerHTML = '';
+    const list = gaList();
+    if (!list.length) { empty(tb, 9, all.length ? 'Nenhuma BM neste filtro.' : 'Nenhuma BM na garantia. Em Gestão de BMs, abra uma BM banida e clique em "Mandar para Garantia".'); return; }
+    for (const b of list) {
+      const [lbl, kind] = GA_TAG[b.garantia] || [b.garantia, 'info'];
+      const tag = el('span', { class: 'badge b-' + kind, text: lbl, title: b.garantia === 'caiu_tentando' ? 'A BM foi desativada no momento da tentativa de disparo, sem nenhuma mensagem aceita pela Meta.' : 'A BM foi banida sem nunca ter sido usada em disparo.' });
+      const swap = el('button', { type: 'button', class: 'link', text: 'trocar tag', style: 'margin-left:8px', onclick: () => setGarantia(b, { tag: b.garantia === 'sem_uso' ? 'caiu_tentando' : 'sem_uso' }) });
+      const sent = el('label', { class: 'row', style: 'gap:6px;font-size:13px' }, el('input', { type: 'checkbox', style: 'width:auto', ...(b.garantia_sent_at ? { checked: '' } : {}), onchange: (e) => setGarantia(b, { tag: b.garantia, sent: e.target.checked }) }), document.createTextNode(b.garantia_sent_at ? fmtDate(b.garantia_sent_at) : 'Não'));
+      const rm = el('button', { type: 'button', class: 'btn ghost', text: 'Tirar da garantia', onclick: () => { if (confirm(`Tirar ${b.name} da Garantia?`)) setGarantia(b, { tag: null }); } });
+      const idc = el('code', { text: b.bm_id, style: 'cursor:copy', title: 'Clique para copiar', onclick: () => { navigator.clipboard && navigator.clipboard.writeText(b.bm_id); $('gaMsg').className = 'small okmsg'; $('gaMsg').textContent = 'ID copiado.'; } });
+      tb.append(el('tr', {}, el('td', {}, el('b', { text: b.name }), b.garantia_note ? el('div', { class: 'small muted', text: b.garantia_note }) : null), tdn(idc), td(b.profile || '—'), td(b.supplier || '—'), td(fmtDate(b.launched_at)), td(fmtDate(b.garantia_at)), tdn(tag, swap), tdn(sent), tdn(rm)));
+    }
+  }
+  const gaText = () => gaList().map((b) => `${b.name} · ID ${b.bm_id} · ${(GA_TAG[b.garantia] || [b.garantia])[0]}`).join('\n');
+  $('gaCopy').onclick = async () => { const t = gaText(); try { await navigator.clipboard.writeText(t); $('gaMsg').className = 'small okmsg'; $('gaMsg').textContent = `${gaList().length} BM(s) copiadas.`; } catch (e) { alertBox(t); } };
+  $('gaCsv').onclick = () => {
+    const esc = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+    const csv = 'BM;ID da BM;Perfil;Fornecedor;Entrou em;Na garantia desde;Tag;Fornecedor avisado em\n' + gaList().map((b) => [b.name, b.bm_id, b.profile, b.supplier, fmtDate(b.launched_at), fmtDate(b.garantia_at), (GA_TAG[b.garantia] || [b.garantia])[0], b.garantia_sent_at ? fmtDate(b.garantia_sent_at) : ''].map(esc).join(';')).join('\n');
+    const a = el('a', { href: URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' })), download: 'garantia-bms.csv' }); document.body.append(a); a.click(); a.remove();
+  };
+
   // ---------- BMs prontas (as únicas liberadas para Nova operação) ----------
   async function setReady(b, v) {
     try { await post('r=gestao&a=ready', { id: b.id, ready: v }, 'PATCH'); b.ready = v; } catch (err) { alertBox(err.message); return; }
@@ -4145,6 +4202,7 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
     [...new Set(gs.list.map((b) => b.profile).filter(Boolean))].sort().forEach((p) => prof.append(el('option', { value: p, text: p })));
     prof.value = cur;
     count('prBadge', gs.list.filter((b) => b.ready).length);
+    count('gaBadge', gs.list.filter((b) => b.garantia && !b.garantia_sent_at).length);
     renderGestao();
   }
   function renderGestao() {
@@ -4273,7 +4331,12 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
       acts.append(el('button', { type: 'button', class: 'btn ghost', text: 'Marcar como matriz A', onclick: () => { if (confirm('Matriz A (principal): recebe os relatórios e dispara pelas BMs parceiras do lote. Ela mesma fica bloqueada para disparo. Continuar?')) post('r=gestao&a=matriz', { id: b.id, matriz: true, role: 'A' }, 'PATCH').then(() => loadGestao()).catch((e) => alertBox(e.message)); } }));
       acts.append(el('button', { type: 'button', class: 'btn ghost', text: 'Marcar como matriz B', onclick: () => { if (confirm('Matriz B (espera): assume os disparos e relatórios se a matriz A for bloqueada. Continuar?')) post('r=gestao&a=matriz', { id: b.id, matriz: true, role: 'B' }, 'PATCH').then(() => loadGestao()).catch((e) => alertBox(e.message)); } }));
     }
-    if (b.matriz) {}
+    if (b.garantia) acts.append(el('a', { class: 'btn ghost', href: '#garantia', text: 'Na Garantia · ' + (b.garantia === 'caiu_tentando' ? 'caiu tentando disparar' : 'sem uso') }));
+    else if (!b.matriz && ['banida', 'restrita'].includes(b.status)) {
+      acts.append(el('button', { type: 'button', class: 'btn ghost', text: 'Garantia: banida sem uso', onclick: () => { if (confirm(`Mandar ${b.name} para Garantia como "banida sem uso"?`)) setGarantia(b, { tag: 'sem_uso' }); } }));
+      acts.append(el('button', { type: 'button', class: 'btn ghost', text: 'Garantia: caiu tentando disparar', onclick: () => { if (confirm(`Mandar ${b.name} para Garantia como "caiu tentando disparar (0 enviadas)"?`)) setGarantia(b, { tag: 'caiu_tentando' }); } }));
+    }
+    if (b.matriz || b.garantia) {}
     else if (b.ready) acts.append(el('button', { type: 'button', class: 'btn ghost', text: 'Tirar das BMs prontas', onclick: () => setReady(b, false) }));
     else if (['apta', 'limite'].includes(b.status)) acts.append(el('button', { type: 'button', class: 'btn ghost', text: 'Mandar para BMs prontas', onclick: () => setReady(b, true) }));
     const mark = (st) => post('r=gestao&a=mark', { id: b.id, status: st }, 'PATCH').then(() => loadGestao()).catch((e) => alertBox(e.message));

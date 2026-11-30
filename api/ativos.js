@@ -233,6 +233,15 @@ async function metaSent24h(wabaId, token) {
   return { sent: pts.reduce((t, p) => t + Number(p.sent || 0), 0), first: pts.length ? new Date(pts[0].start * 1000).toISOString() : null };
 }
 
+let garantiaReady = false;
+async function garantiaCols(sql) {
+  if (garantiaReady) return;
+  await sql`alter table as_bms add column if not exists garantia text`;
+  await sql`alter table as_bms add column if not exists garantia_note text`;
+  await sql`alter table as_bms add column if not exists garantia_at timestamptz`;
+  await sql`alter table as_bms add column if not exists garantia_sent_at timestamptz`;
+  garantiaReady = true;
+}
 async function gestao(sql, req, body, a) {
   if (a === 'hooks') {
     // Webhook das BMs prontas: app ligado a cada conta + último evento recebido por número.
@@ -255,11 +264,27 @@ async function gestao(sql, req, body, a) {
     }
     return { bms: out };
   }
+  if (req.method === 'PATCH' && a === 'garantia') {
+    // Garantia: BMs banidas para devolver ao fornecedor. tag: sem_uso (nunca disparou) | caiu_tentando (caiu na tentativa, 0 enviadas) | null (tirar).
+    const id = Number(body.id); if (!id) throw new HttpError(400, 'BM inválida.');
+    await garantiaCols(sql);
+    const tag = body.tag === null || body.tag === false ? null : String(body.tag || 'sem_uso');
+    if (tag && !['sem_uso', 'caiu_tentando'].includes(tag)) throw new HttpError(400, 'Tag inválida.');
+    const note = body.note == null ? null : String(body.note).slice(0, 300);
+    if (tag) await sql`update as_bms set garantia = ${tag}, garantia_note = coalesce(${note}, garantia_note), garantia_at = coalesce(garantia_at, now()), ready = false where id = ${id}`;
+    else await sql`update as_bms set garantia = null, garantia_note = null, garantia_at = null, garantia_sent_at = null where id = ${id}`;
+    if (body.sent != null) await sql`update as_bms set garantia_sent_at = ${body.sent ? new Date() : null} where id = ${id}`;
+    const b = (await sql`select name from as_bms where id = ${id}`)[0];
+    if (b) await logActivity(sql, tag ? `BM ${b.name} enviada para Garantia (${tag === 'caiu_tentando' ? 'caiu tentando disparar' : 'banida sem uso'})` : `BM ${b.name} retirada da Garantia`);
+    return { ok: true };
+  }
   if (req.method === 'PATCH' && a === 'ready') {
     // BMs prontas: só elas aparecem em Nova operação.
     const id = Number(body.id); if (!id) throw new HttpError(400, 'BM inválida.');
     const v = body.ready !== false;
     if (v && (await sql`select matriz from as_bms where id = ${id}`)[0]?.matriz) throw new HttpError(400, 'BM matriz nunca dispara: ela só recebe os relatórios das outras BMs.');
+    await garantiaCols(sql);
+    if (v && (await sql`select garantia from as_bms where id = ${id}`)[0]?.garantia) throw new HttpError(400, 'Esta BM está em Garantia. Tire ela da Garantia antes de usar.');
     await sql`update as_bms set ready = ${v} where id = ${id}`;
     const b = (await sql`select name from as_bms where id = ${id}`)[0];
     if (b) await logActivity(sql, v ? `BM ${b.name} enviada para BMs prontas` : `BM ${b.name} retirada de BMs prontas`);
@@ -344,7 +369,8 @@ async function gestao(sql, req, body, a) {
   }
   await sql`alter table as_bms add column if not exists restricted_until timestamptz`;
   await sql`alter table as_bms add column if not exists appeal text`;
-  const bmsRows = await sql`select id, name, profile, bm_id, last_check, last_error, review_at, manual_status, limit_tier, ready, matriz, matriz_role, matriz_paused_until, matriz_pause_reason, via_matriz, via_matriz_b, token_enc, restricted_until, appeal from as_bms where active order by name`;
+  await garantiaCols(sql);
+  const bmsRows = await sql`select id, name, profile, bm_id, supplier, launched_at, created_at, last_check, last_error, review_at, manual_status, limit_tier, ready, matriz, matriz_role, matriz_paused_until, matriz_pause_reason, via_matriz, via_matriz_b, token_enc, restricted_until, appeal, garantia, garantia_note, garantia_at, garantia_sent_at from as_bms where active order by name`;
   const wabas = await sql`select * from as_wabas`;
   const nums = await sql`select n.*, i.id as instance_id, i.active as inst_active from as_numbers n left join wa_instances i on i.phone_number_id = n.phone_number_id`;
   const tpls = await sql`select bm_ref, waba_id, name, language, category, status, updated_at from as_templates order by name`;
@@ -408,6 +434,8 @@ async function gestao(sql, req, body, a) {
       payment_ok: !(pay && !usable.length),
       manual: b.manual_status || null, ready: Boolean(b.ready) && !b.matriz, matriz: Boolean(b.matriz), matriz_role: b.matriz ? (b.matriz_role || 'A') : null, matriz_paused: b.matriz_paused_until && new Date(b.matriz_paused_until) > new Date() ? b.matriz_pause_reason || 'pausada' : null, via_matriz: b.via_matriz || null, via_matriz_b: b.via_matriz_b || null,
       restricted_until: b.restricted_until && new Date(b.restricted_until) > new Date() ? b.restricted_until : null, appeal: b.appeal || null,
+      supplier: b.supplier || null, launched_at: b.launched_at || b.created_at || null,
+      garantia: b.garantia || null, garantia_note: b.garantia_note || null, garantia_at: b.garantia_at || null, garantia_sent_at: b.garantia_sent_at || null,
       wabas: ws.map((w) => ({ waba_id: w.waba_id, name: w.name, review_status: w.review_status, health: w.health })),
       numbers: ns.map((n) => ({ phone_number_id: n.phone_number_id, display_phone: n.display_phone, status: n.status, quality: n.quality, health: n.health,
         limit_tier: n.limit_tier, test: isTestPhone(n.display_phone), instance_id: n.instance_id, inst_active: n.inst_active, waba_id: n.waba_id,
