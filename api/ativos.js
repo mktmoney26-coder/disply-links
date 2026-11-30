@@ -441,9 +441,13 @@ async function gestao(sql, req, body, a) {
     else if (limit && limit !== Infinity && usedN >= limit) status = 'limite';
     else status = 'apta';
     // Apelação em andamento e a conta já não está banida nem restrita: a Meta aceitou.
-    if ((b.appeal === 'enviada' || (!b.appeal && b.review_at)) && !['banida', 'restrita', 'erro'].includes(status)) {
+    // Análise aprovada só com sinal claro da Meta: nenhuma conta do WhatsApp reprovada/bloqueada e algum número utilizável
+    // (sem isso, BM desativada que só "sumiu" da consulta aparecia como aceita).
+    const cleanW = ws.length > 0 && !ws.some((w) => w.review_status === 'REJECTED' || w.health === 'BLOCKED');
+    if ((b.appeal === 'enviada' || (!b.appeal && b.review_at)) && ['apta', 'limite', 'pagamento'].includes(status) && cleanW && usable.length) {
       b.appeal = 'aceita';
-      sql`update as_bms set appeal = 'aceita' where id = ${b.id} and (appeal = 'enviada' or appeal is null)`.catch(() => {});
+      sql`update as_bms set appeal = 'aceita' where id = ${b.id} and (appeal = 'enviada' or appeal is null)`.then((r) => r.count !== 0 && sql`insert into as_alerts (bm_ref, level, title, detail)
+        values (${b.id}, 'ok', ${'Análise aprovada: ' + b.name}, 'A Meta reativou a conta do WhatsApp desta BM. Confira o número e mande para BMs prontas se for usar.')`).catch(() => {});
     }
     const tc = {}; for (const t of ts) tc[t.status] = (tc[t.status] || 0) + 1;
     return {
