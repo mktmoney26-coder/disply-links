@@ -4356,16 +4356,50 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
           imp.innerHTML = '';
           const novas = r.parceiras.filter((p) => !(p.disply_id && p.active && p.profile === r.perfil));
           if (!r.parceiras.length) { imp.append(el('span', { class: 'small muted', text: 'Nenhuma BM compartilhou conta do WhatsApp com esta matriz ainda.' })); return; }
-          const list = el('div', { class: 'gs-tl', style: 'display:flex;flex-direction:column;gap:4px;margin:8px 0' });
+          const list = el('div', { class: 'gs-tl', style: 'display:flex;flex-direction:column;gap:4px;margin:8px 0;max-height:420px;overflow:auto' });
           const boxes = [];
+          // Perfil de cada BM: o perfil do Facebook que a administra (lote) ou, se já importada, o perfil no sistema.
+          const perfisDe = (p) => [...new Set([...(p.fb_perfis || []), ...(p.profile ? [p.profile] : [])])];
+          const todosPerfis = [...new Set(r.parceiras.flatMap(perfisDe))].sort((x, y) => x.localeCompare(y));
+          const fPerfil = el('select', { 'aria-label': 'Filtrar por perfil' },
+            el('option', { value: '', text: 'Todos os perfis' }),
+            ...todosPerfis.map((n) => el('option', { value: n, text: 'Perfil ' + n })),
+            el('option', { value: '__sem', text: 'Sem perfil identificado' }));
+          const fSit = el('select', { 'aria-label': 'Filtrar por situação' },
+            el('option', { value: '', text: 'Todas as situações' }), el('option', { value: 'nova', text: 'Só novas' }), el('option', { value: 'ja', text: 'Já importadas' }));
+          const fBusca = el('input', { type: 'search', placeholder: 'Buscar por nome ou ID', 'aria-label': 'Buscar BM', style: 'flex:1 1 180px' });
+          const marcar = el('input', { type: 'checkbox', 'aria-label': 'Marcar as visíveis' });
+          const cont = el('span', { class: 'small muted' });
+          const rows = [];
           for (const p of r.parceiras) {
             const done = p.disply_id && p.active && p.profile === r.perfil;
+            const perfis = perfisDe(p);
             const cb = el('input', { type: 'checkbox', 'aria-label': p.name }); cb.checked = false; cb.dataset.bm = p.bm_id;
             boxes.push(cb);
-            list.append(el('label', { style: 'display:flex;gap:8px;align-items:center' }, cb,
+            const lab = el('label', { style: 'display:flex;gap:8px;align-items:center' }, cb,
               el('span', { text: `${p.name} · ${p.wabas.length} conta${p.wabas.length === 1 ? '' : 's'}` }),
-              el('span', { class: 'small muted', text: done ? 'já na Disply' : p.disply_id ? `na Disply (perfil ${p.profile || '—'})` : 'nova' })));
+              el('span', { class: 'small muted', text: (perfis.length ? 'perfil ' + perfis.join(', ') + ' · ' : '') + (done ? 'já na Disply' : p.disply_id ? `na Disply (perfil ${p.profile || '—'})` : 'nova') }));
+            rows.push({ p, cb, lab, perfis, nova: !p.disply_id, txt: (p.name + ' ' + p.bm_id + ' ' + p.wabas.map((w) => w.id + ' ' + w.name).join(' ')).toLowerCase() });
+            list.append(lab);
           }
+          const visiveis = () => rows.filter((x) => x.lab.style.display !== 'none');
+          const filtrar = () => {
+            const pf = fPerfil.value; const si = fSit.value; const q = fBusca.value.trim().toLowerCase();
+            for (const x of rows) {
+              const ok = (!pf || (pf === '__sem' ? !x.perfis.length : x.perfis.includes(pf)))
+                && (!si || (si === 'nova' ? x.nova : !x.nova)) && (!q || x.txt.includes(q));
+              x.lab.style.display = ok ? '' : 'none';
+              if (!ok) x.cb.checked = false;
+            }
+            const v = visiveis(); marcar.checked = v.length > 0 && v.every((x) => x.cb.checked);
+            cont.textContent = `${v.length} de ${rows.length} BM(s) · ${boxes.filter((c) => c.checked).length} marcada(s)`;
+          };
+          fPerfil.onchange = filtrar; fSit.onchange = filtrar; fBusca.oninput = filtrar;
+          marcar.onchange = () => { for (const x of visiveis()) x.cb.checked = marcar.checked; filtrar(); };
+          list.addEventListener('change', (e) => { if (e.target.type === 'checkbox') filtrar(); });
+          const filtros = el('div', { class: 'row', style: 'gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px' }, fPerfil, fSit, fBusca,
+            el('label', { class: 'small', style: 'display:flex;gap:6px;align-items:center' }, marcar, 'Marcar as visíveis'), cont);
+          filtrar();
           const msgI = el('span', { class: 'small', role: 'status' });
           const go = el('button', { type: 'button', class: 'btn', text: 'Importar selecionadas' });
           go.onclick = async () => {
@@ -4381,7 +4415,7 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
             msgI.textContent = `${ok} BM(s) importada(s) e ligada(s) à matriz.` + (errs.length ? ' Problemas: ' + errs.join(' · ') : '');
             go.disabled = false; setTimeout(loadGestao, 2500);
           };
-          imp.append(el('div', { class: 'small muted', text: `${r.parceiras.length} BM(s) compartilharam conta com a matriz · ${novas.length} para importar. Elas entram no perfil ${r.perfil || '—'} e disparam pelos robôs da matriz.` }), list, el('div', { class: 'row', style: 'gap:8px;align-items:center' }, go, msgI));
+          imp.append(el('div', { class: 'small muted', text: `${r.parceiras.length} BM(s) compartilharam conta com a matriz · ${novas.length} para importar. Elas entram no perfil ${r.perfil || '—'} e disparam pelos robôs da matriz.` }), filtros, list, el('div', { class: 'row', style: 'gap:8px;align-items:center' }, go, msgI));
         } catch (err) { imp.innerHTML = ''; imp.append(el('span', { class: 'small err', text: err.message })); }
         finally { impBtn.disabled = false; }
       };
