@@ -4342,6 +4342,46 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
       };
       rb.append(st, inp, save, msgB);
       box.append(rb);
+      // Importação em lote pela matriz: lista as BMs que compartilharam conta com ela e importa as escolhidas.
+      const imp = el('div', { style: 'width:100%' });
+      const impBtn = el('button', { type: 'button', class: 'btn ghost', text: 'Importar BMs parceiras' });
+      impBtn.onclick = async () => {
+        impBtn.disabled = true; imp.innerHTML = ''; imp.append(el('span', { class: 'small', text: 'Buscando as contas compartilhadas com a matriz…' }));
+        try {
+          const r = await post('r=gestao&a=matriz-partners', { id: b.id });
+          imp.innerHTML = '';
+          const novas = r.parceiras.filter((p) => !(p.disply_id && p.active && p.profile === r.perfil));
+          if (!r.parceiras.length) { imp.append(el('span', { class: 'small muted', text: 'Nenhuma BM compartilhou conta do WhatsApp com esta matriz ainda.' })); return; }
+          const list = el('div', { class: 'gs-tl', style: 'display:flex;flex-direction:column;gap:4px;margin:8px 0' });
+          const boxes = [];
+          for (const p of r.parceiras) {
+            const done = p.disply_id && p.active && p.profile === r.perfil;
+            const cb = el('input', { type: 'checkbox', 'aria-label': p.name }); cb.checked = false; cb.dataset.bm = p.bm_id;
+            boxes.push(cb);
+            list.append(el('label', { style: 'display:flex;gap:8px;align-items:center' }, cb,
+              el('span', { text: `${p.name} · ${p.wabas.length} conta${p.wabas.length === 1 ? '' : 's'}` }),
+              el('span', { class: 'small muted', text: done ? 'já na Disply' : p.disply_id ? `na Disply (perfil ${p.profile || '—'})` : 'nova' })));
+          }
+          const msgI = el('span', { class: 'small', role: 'status' });
+          const go = el('button', { type: 'button', class: 'btn', text: 'Importar selecionadas' });
+          go.onclick = async () => {
+            const ids = boxes.filter((c) => c.checked).map((c) => c.dataset.bm);
+            if (!ids.length) { msgI.className = 'small err'; msgI.textContent = 'Marque ao menos uma BM.'; return; }
+            go.disabled = true; let ok = 0; const errs = [];
+            for (let i = 0; i < ids.length; i += 3) {
+              msgI.className = 'small'; msgI.textContent = `Importando ${Math.min(i + 3, ids.length)} de ${ids.length}…`;
+              try { const x = await post('r=gestao&a=matriz-import', { id: b.id, bm_ids: ids.slice(i, i + 3) }); for (const it of x.importadas) it.erro ? errs.push(`${it.bm}: ${it.erro}`) : ok++; }
+              catch (err) { errs.push(err.message); }
+            }
+            msgI.className = errs.length ? 'small err' : 'small okmsg';
+            msgI.textContent = `${ok} BM(s) importada(s) e ligada(s) à matriz.` + (errs.length ? ' Problemas: ' + errs.join(' · ') : '');
+            go.disabled = false; setTimeout(loadGestao, 2500);
+          };
+          imp.append(el('div', { class: 'small muted', text: `${r.parceiras.length} BM(s) compartilharam conta com a matriz · ${novas.length} para importar. Elas entram no perfil ${r.perfil || '—'} e disparam pelos robôs da matriz.` }), list, el('div', { class: 'row', style: 'gap:8px;align-items:center' }, go, msgI));
+        } catch (err) { imp.innerHTML = ''; imp.append(el('span', { class: 'small err', text: err.message })); }
+        finally { impBtn.disabled = false; }
+      };
+      box.append(el('div', { class: 'row', style: 'gap:8px;width:100%' }, impBtn), imp);
     }
     if (b.matriz) acts.append(el('button', { type: 'button', class: 'btn ghost', text: 'Deixar de ser matriz', onclick: () => { if (confirm('Esta BM deixa de ser matriz e poderá voltar a disparar. Continuar?')) setMatriz(false); } }));
     else {

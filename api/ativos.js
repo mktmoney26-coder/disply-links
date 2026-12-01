@@ -314,6 +314,16 @@ async function gestao(sql, req, body, a) {
     if (b) await logActivity(sql, v ? `BM ${b.name} enviada para BMs prontas` : `BM ${b.name} retirada de BMs prontas`);
     return { ok: true };
   }
+  if (req.method === 'POST' && a === 'matriz-partners') {
+    // BMs parceiras que compartilharam conta do WhatsApp com a matriz (e se já estão na Disply).
+    const { list, mz } = await require('../lib/matriz').partnerWabas(sql, Number(body.id));
+    return { matriz: mz.name, perfil: mz.profile, parceiras: list };
+  }
+  if (req.method === 'POST' && a === 'matriz-import') {
+    // Importação em lote pela matriz: só as BMs escolhidas (bm_ids).
+    if (!Array.isArray(body.bm_ids) || !body.bm_ids.length) throw new HttpError(400, 'Escolha as BMs para importar.');
+    return await require('../lib/matriz').importPartners(sql, Number(body.id), body.bm_ids.slice(0, 60));
+  }
   if (req.method === 'POST' && a === 'link-matriz') {
     // Liga à matriz as BMs do mesmo perfil que o robô dela já acessa e garante o webhook ativo em cada conta.
     return await require('../lib/matriz').linkMatriz(sql, Number(body.id));
