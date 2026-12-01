@@ -4285,7 +4285,8 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
     tr.append(av);
     const act = el('td', { style: 'text-align:right;white-space:nowrap' });
     if (b.matriz) act.append(el('span', { class: 'gs-ok', style: 'margin-right:10px;' + (b.matriz_paused ? 'background:#fee2e2;color:#991b1b' : 'background:#ede9fe;color:#5b21b6'), title: b.matriz_paused ? 'App bloqueado pela Meta: ' + b.matriz_paused + '. Os disparos seguem pela outra central.' : 'Recebe os relatórios e dispara pelos números das BMs parceiras (robô). Ela mesma nunca dispara.', text: (b.matriz_role === 'B' ? 'Matriz B (espera)' : 'Matriz A (principal)') + (b.matriz_paused ? ' · pausada' : '') }));
-    else if (b.via_matriz || b.via_matriz_b) act.append(el('span', { class: 'gs-ok', style: 'margin-right:10px;background:#ecfeff;color:#155e75', title: 'Dispara e recebe relatório pela matriz do lote', text: 'Na matriz' + (b.via_matriz && b.via_matriz_b ? ' A+B' : b.via_matriz ? ' A' : ' B') }));
+    if (!b.matriz && (b.via_matriz || b.via_matriz_b)) act.append(el('span', { class: 'gs-ok', style: 'margin-right:10px;background:#ecfeff;color:#155e75', title: 'Dispara e recebe relatório pela matriz do lote', text: 'Na matriz' + (b.via_matriz && b.via_matriz_b ? ' A+B' : b.via_matriz ? ' A' : ' B') }));
+    if (b.matriz) {}
     else if (b.ready) act.append(el('span', { class: 'gs-ok', style: 'margin-right:10px', title: 'Está em BMs prontas', text: 'Pronta' }));
     else if (['apta', 'limite'].includes(b.status)) act.append(el('button', { type: 'button', class: 'btn primary', style: 'min-height:32px;padding:4px 12px;font-size:13px;margin-right:8px', text: '→ Prontas', onclick: (e) => { e.stopPropagation(); setReady(b, true); } }));
     if (['restrita', 'banida'].includes(b.status)) {
