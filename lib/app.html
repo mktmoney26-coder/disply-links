@@ -659,6 +659,7 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
                 <button type="button" class="wz-opt" id="opTplPer" aria-pressed="false"><b>Um template por BM</b><span>Escolha e preencha o template de cada número.</span></button>
               </div>
               <div id="opTplTabs" class="chips" hidden></div>
+              <div id="opTplCopy" class="row" style="gap:8px;align-items:center" hidden><button type="button" class="btn ghost" id="opTplCopyBtn"></button><span id="opTplCopyMsg" class="small muted" role="status"></span></div>
             </div>
             <div class="wz-field"><label for="opTpl" id="opTplLabel">Template</label><select id="opTpl"></select>
               <p id="opTplCommon" class="small muted" style="margin:4px 0 0"></p></div>
@@ -2232,7 +2233,40 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
     $('opTplLabel').textContent = `Template de ${i.bm || i.name || 'este número'} (${i.display_phone || ''})`;
     $('opTplCommon').textContent = 'Preencha o template de cada BM clicando nas abas acima. As abas com ✓ estão completas.';
     renderTplTabs(); renderPreview();
+    $('opTplCopyBtn').hidden = false; $('opTplCopyMsg').textContent = '';
+    Promise.all(selParts().map((p) => templatesOf(String(p.instance_id)).catch(() => null))).then(updateCopyBtn);
   }
+  // Um template por BM: depois de preencher a aba atual, copia o mesmo preenchimento para as BMs que ainda
+  // faltam e têm o mesmo template (ex.: 10 BMs com o template A e 10 com o B → preenche o B uma vez só).
+  function copyTargets() {
+    if (!state.perMode || !state.curInst) return [];
+    const base = curCfg(); if (!base.tpl || cfgError(base)) return [];
+    const t = base.tpl; const out = [];
+    for (const p of selParts()) {
+      if (p.instance_id === state.curInst) continue;
+      if (!cfgError(state.per[p.instance_id])) continue; // já preenchida
+      const own = (split.tplLists.get(String(p.instance_id)) || []).find((x) => tplOk(x) && x.name === t.name && x.language === t.language);
+      if (own) out.push({ id: p.instance_id, tpl: own });
+    }
+    return out;
+  }
+  function updateCopyBtn() {
+    const box = $('opTplCopy'); if (!box) return;
+    const tg = copyTargets();
+    box.hidden = !tg.length;
+    if (tg.length) $('opTplCopyBtn').textContent = `Usar este preenchimento nas ${tg.length} BM${tg.length > 1 ? 's' : ''} que faltam com ${state.tpl.name}`;
+  }
+  $('opTplCopyBtn').onclick = () => {
+    const tg = copyTargets(); if (!tg.length) return;
+    saveCur(); const base = curCfg();
+    for (const x of tg) state.per[x.id] = { ...base, tpl: x.tpl, vars: { ...base.vars } };
+    const left = selParts().filter((p) => cfgError(p.instance_id === state.curInst ? base : state.per[p.instance_id]));
+    renderTplTabs();
+    if (left.length) {
+      const names = left.map((p) => { const i = instById(p.instance_id) || {}; return i.bm || i.name || ''; });
+      Promise.resolve(loadInstTpl(left[0].instance_id)).then(() => { $('opTplCopyMsg').textContent = `${tg.length} BM(s) preenchidas. Faltam: ${names.join(', ')}.`; });
+    } else { $('opTplCopy').hidden = false; $('opTplCopyBtn').hidden = true; $('opTplCopyMsg').textContent = `${tg.length} BM(s) preenchidas. Todas as BMs estão completas: clique em Avançar.`; }
+  };
   function setTplMode(per) {
     if (state.perMode === per) return;
     state.perMode = per; state.tpl = null; state.curInst = null;
@@ -2246,6 +2280,7 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
     $('opTplModeBox').hidden = ids.length < 2;
     if (ids.length < 2 && state.perMode) { state.perMode = false; $('opTplSame').setAttribute('aria-pressed', 'true'); $('opTplPer').setAttribute('aria-pressed', 'false'); }
     $('opTplTabs').hidden = !state.perMode;
+    if (!state.perMode) $('opTplCopy').hidden = true;
     if (state.perMode) {
       const nums = selParts().map((p) => p.instance_id);
       for (const k of Object.keys(state.per)) if (!nums.includes(Number(k))) delete state.per[k];
@@ -2374,6 +2409,7 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
   }
   function collectVars() { const o = {}; document.querySelectorAll('#opVars input[data-var]').forEach((i) => { o[i.dataset.var] = i.value; }); return o; }
   function renderPreview() {
+    try { updateCopyBtn(); } catch (e) {}
     if (state.perMode && !$('opTplTabs').hidden) renderTplTabs();
     const box = $('preview'); box.innerHTML = '';
     const t = state.tpl;
