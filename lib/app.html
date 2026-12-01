@@ -1401,6 +1401,12 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
           <p id="whMsg" class="small" role="status" style="margin:8px 0 0"></p>
         </div>
         <div class="card">
+          <h2>Moeda das contas do WhatsApp</h2>
+          <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="onlyBrl"> Usar só contas do WhatsApp em BRL</label>
+          <p class="small muted" style="margin:8px 0 0">Ligado: na próxima atualização das BMs, as contas em outra moeda (USD, INR…) saem da Gestão de BMs, da compra de número e das operações, e os números delas param de disparar. Desligado: voltam na atualização seguinte.</p>
+          <p id="brlMsg" class="small" role="status" style="margin:8px 0 0"></p>
+        </div>
+        <div class="card">
           <h2>Consulta automática dos ativos</h2>
           <p class="small muted" style="margin-top:0">Com o sistema aberto, os ativos são consultados a cada 5 minutos. Fechado, a Vercel consulta 1 vez por dia (plano gratuito). Para consultar a cada 5 minutos mesmo fechado, cadastre esta URL num agendador gratuito como o cron-job.org:</p>
           <div><code id="cronUrl"></code> <button class="link" type="button" data-copy="cronUrl">Copiar</button></div>
@@ -3923,8 +3929,10 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
   async function loadConfig() {
     const s = await api('r=settings');
     $('whAlert').value = s.alert_webhook; $('cronUrl').textContent = s.cron_url;
+    $('onlyBrl').checked = !!s.only_brl;
   }
   $('whForm').onsubmit = async (e) => { e.preventDefault(); try { await post('r=settings', { alert_webhook: $('whAlert').value }); setMsg('whMsg', 'Salvo.', true); } catch (err) { setMsg('whMsg', err.message); } };
+  $('onlyBrl').onchange = async () => { try { await post('r=settings&a=only-brl', { on: $('onlyBrl').checked }); setMsg('brlMsg', $('onlyBrl').checked ? 'Ligado. Clique em Atualizar na Gestão de BMs para aplicar.' : 'Desligado. As contas voltam na próxima atualização.', true); } catch (err) { setMsg('brlMsg', err.message); $('onlyBrl').checked = !$('onlyBrl').checked; } };
   $('btnWhTest').onclick = async () => { try { const r = await post('r=settings&a=test', {}); setMsg('whMsg', 'Teste enviado (resposta ' + r.status + ').', true); } catch (err) { setMsg('whMsg', err.message); } };
 
   // ---------- Histórico ----------

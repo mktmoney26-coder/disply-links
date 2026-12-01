@@ -520,12 +520,17 @@ async function alerts(sql, req, body, a) {
 async function settings(sql, req, body, a) {
   if (req.method === 'GET') {
     const host = req.headers['x-forwarded-host'] || req.headers.host;
-    return { alert_webhook: (await getSetting(sql, 'alert_webhook')) || '', cron_url: `https://${host}/api/ativos-cron?key=${cronKey()}` };
+    return { alert_webhook: (await getSetting(sql, 'alert_webhook')) || '', only_brl: (await getSetting(sql, 'only_brl')) === '1', cron_url: `https://${host}/api/ativos-cron?key=${cronKey()}` };
   }
   if (req.method === 'POST' && a === 'test') {
     const r = await notify(sql, [{ level: 'info', bm: 'Teste', title: 'Teste do webhook de alertas', detail: 'Se você recebeu isto, está funcionando.' }], true);
     if (!r.sent) throw new HttpError(400, r.error ? `Não consegui enviar: ${r.error}` : 'Salve uma URL primeiro.');
     return r;
+  }
+  if (req.method === 'POST' && a === 'only-brl') {
+    await setSetting(sql, 'only_brl', body.on ? '1' : '');
+    await logActivity(sql, body.on ? 'Só contas do WhatsApp em BRL: ligado' : 'Só contas do WhatsApp em BRL: desligado');
+    return { ok: true };
   }
   if (req.method === 'POST') {
     const url = clean(body.alert_webhook, 500);
