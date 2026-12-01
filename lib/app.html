@@ -1011,6 +1011,7 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
             </div>
             <div class="grid">
               <div><label for="nvBm">Colocar na BM</label><select id="nvBm"></select></div>
+              <div id="nvWabaBox" hidden><label for="nvWaba">Conta do WhatsApp</label><select id="nvWaba"></select></div>
               <div id="nvNameBox"><label for="nvName">Nome de exibição no WhatsApp</label><input id="nvName" type="text" maxlength="100" placeholder="Ex.: Ótica Isabela"></div>
             </div>
             <div><label for="nvOpt">Fornecedor</label><select id="nvOpt"><option value="">Carregando preços…</option></select></div>
@@ -3960,6 +3961,19 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
     } catch (e) {}
     if (current === 'nv') nv.timer = setTimeout(nvTick, 5000);
   }
+  // Lista as contas do WhatsApp da BM para escolher onde o número entra (BM com várias contas).
+  function wabaOptions(sel, b) {
+    sel.innerHTML = '';
+    const ws = (b && b.wabas) || [];
+    const tpl = (id) => ((b.templates && b.templates.list) || []).filter((t) => String(t.waba_id) === String(id) && t.status === 'APPROVED').length;
+    const real = (id) => (b.numbers || []).filter((n) => !n.test && String(n.waba_id) === String(id)).length;
+    const score = (w) => (w.review_status === 'REJECTED' ? 0 : 4) + (w.health === 'BLOCKED' ? 0 : 2) + (tpl(w.waba_id) ? 1 : 0);
+    [...ws].sort((x, y) => score(y) - score(x)).forEach((w) => {
+      const t = tpl(w.waba_id); const r = real(w.waba_id);
+      sel.append(el('option', { value: String(w.waba_id), text: `${w.name || 'Conta'} · …${String(w.waba_id).slice(-4)} · ${t ? t + ' template' + (t > 1 ? 's' : '') + ' aprovado' + (t > 1 ? 's' : '') : 'sem template aprovado'}${r ? ' · ' + r + ' número' + (r > 1 ? 's' : '') : ''}${w.review_status === 'REJECTED' ? ' · reprovada' : ''}` }));
+    });
+    return ws.length;
+  }
   function nvForm() {
     const sel = $('nvBm'); const cur = nv.preBm || sel.value;
     sel.innerHTML = '';
@@ -3970,6 +3984,7 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
     if (cur && [...sel.options].some((o) => o.value === String(cur))) sel.value = String(cur);
     if (nv.preBm) { const b = gs.list.find((x) => String(x.id) === String(nv.preBm)); if (b && !$('nvName').value) $('nvName').value = b.name; nv.preBm = null; }
     $('nvNameBox').hidden = !sel.value;
+    { const b = gs.list.find((x) => String(x.id) === sel.value); const prevW = $('nvWaba').value; $('nvWabaBox').hidden = !b || wabaOptions($('nvWaba'), b) < 1; if (prevW && [...$('nvWaba').options].some((o) => o.value === prevW)) $('nvWaba').value = prevW; }
     const o = $('nvOpt'); const prev = o.value; o.innerHTML = '';
     if (!nv.svc) { o.append(el('option', { value: '', text: nv.data.service_error || 'Preços indisponíveis agora' })); return; }
     o.append(el('option', { value: '', text: `Mais barato disponível · a partir de ${brl(nv.svc.priceCents)}` }));
@@ -3979,7 +3994,8 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
   function nvPrice() { if (!nv.svc) return null; const o = nv.svc.options.find((x) => String(x.apiId) === $('nvOpt').value); return o ? o.priceCents : nv.svc.priceCents; }
   function nvResetBuy() { nv.confirm = false; $('nvBuyBtn').textContent = 'Comprar'; $('nvBuyCancel').hidden = true; }
   document.querySelectorAll('#nvDddSeg button').forEach((b) => { b.onclick = () => { nv.ddd = b.dataset.d; document.querySelectorAll('#nvDddSeg button').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); $('nvDddBox').hidden = nv.ddd !== 'pick'; nvResetBuy(); }; });
-  $('nvBm').onchange = () => { $('nvNameBox').hidden = !$('nvBm').value; const b = gs.list.find((x) => String(x.id) === $('nvBm').value); if (b && !$('nvName').value) $('nvName').value = b.name; nvResetBuy(); };
+  $('nvBm').onchange = () => { $('nvNameBox').hidden = !$('nvBm').value; const b = gs.list.find((x) => String(x.id) === $('nvBm').value); if (b && !$('nvName').value) $('nvName').value = b.name; $('nvWabaBox').hidden = !b || wabaOptions($('nvWaba'), b) < 1; nvResetBuy(); };
+  $('nvWaba').onchange = nvResetBuy;
   $('nvOpt').onchange = nvResetBuy; $('nvDdd').oninput = nvResetBuy;
   $('nvBuyCancel').onclick = () => { nvResetBuy(); setMsg('nvMsg', ''); };
   $('nvBuyBtn').onclick = async () => {
@@ -3993,7 +4009,7 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
     }
     $('nvBuyBtn').disabled = true; setMsg('nvMsg', 'Comprando…', true);
     try {
-      const r = await post('r=nv&a=buy', { ddd, apiId: $('nvOpt').value || null, bm_ref: $('nvBm').value || null, display_name: $('nvName').value.trim() });
+      const r = await post('r=nv&a=buy', { ddd, apiId: $('nvOpt').value || null, bm_ref: $('nvBm').value || null, waba_id: ($('nvBm').value && $('nvWaba').value) || null, display_name: $('nvName').value.trim() });
       setMsg('nvMsg', `Número ${fmtPhone(r.number.phone)} comprado.${r.number.bm_ref ? ' Acompanhe a ativação na lista.' : ''}`, true);
       $('nvName').value = ''; nvResetBuy(); await loadNv();
     } catch (err) { setMsg('nvMsg', err.message); nvResetBuy(); }
@@ -4031,10 +4047,11 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
     const bms = gs.list.filter((b) => !['banida', 'erro'].includes(b.status) && b.wabas.length);
     const sel = el('select', { 'aria-label': 'BM' }); bms.forEach((b) => sel.append(el('option', { value: String(b.id), text: b.name })));
     const name = el('input', { type: 'text', placeholder: 'Nome de exibição', 'aria-label': 'Nome de exibição', maxlength: '100' });
-    sel.onchange = () => { name.value = (bms.find((b) => String(b.id) === sel.value) || {}).name || ''; }; sel.onchange();
+    const wsel = el('select', { 'aria-label': 'Conta do WhatsApp' });
+    sel.onchange = () => { const b = bms.find((x) => String(x.id) === sel.value) || {}; name.value = b.name || ''; wabaOptions(wsel, b); }; sel.onchange();
     const go = el('button', { type: 'button', class: 'btn primary', text: 'Colocar e ativar' });
-    const row = el('tr', {}, el('td', { colspan: '5' }, el('div', { class: 'row' }, sel, name, go)));
-    go.onclick = async () => { go.disabled = true; try { await post('r=nv&a=attach', { id: n.id, bm_ref: sel.value, display_name: name.value }); await loadNv(); } catch (err) { alertBox(err.message); go.disabled = false; } };
+    const row = el('tr', {}, el('td', { colspan: '5' }, el('div', { class: 'row' }, sel, wsel, name, go)));
+    go.onclick = async () => { go.disabled = true; try { await post('r=nv&a=attach', { id: n.id, bm_ref: sel.value, waba_id: wsel.value || null, display_name: name.value }); await loadNv(); } catch (err) { alertBox(err.message); go.disabled = false; } };
     const tr = [...$('nvRows').children].find((r) => r.textContent.includes(fmtPhone(n.phone)));
     if (tr) tr.after(row);
   }
@@ -4053,6 +4070,7 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
     const dd = el('input', { type: 'text', inputmode: 'numeric', maxlength: '2', placeholder: 'DDD', 'aria-label': 'DDD', style: 'width:70px;min-width:0', hidden: '' });
     ddd.onchange = () => { dd.hidden = ddd.value !== 'pick'; reset(); };
     const name = el('input', { type: 'text', maxlength: '100', placeholder: 'Nome de exibição', 'aria-label': 'Nome de exibição' }); name.value = b.name;
+    const wsel = el('select', { 'aria-label': 'Conta do WhatsApp' }); if (wabaOptions(wsel, b) < 2) wsel.hidden = true;
     const go = el('button', { type: 'button', class: 'btn primary', text: 'Comprar' });
     const msg = el('span', { class: 'small', role: 'status' });
     let armed = false; const reset = () => { armed = false; go.textContent = 'Comprar'; };
@@ -4068,13 +4086,13 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
       }
       go.disabled = true; msg.className = 'small'; msg.textContent = 'Comprando…';
       try {
-        const r = await post('r=nv&a=buy', { ddd: d, bm_ref: b.id, display_name: name.value.trim() });
+        const r = await post('r=nv&a=buy', { ddd: d, bm_ref: b.id, waba_id: wsel.value || null, display_name: name.value.trim() });
         msg.className = 'small okmsg'; msg.textContent = `Número ${fmtPhone(r.number.phone)} comprado. Ativando…`; reset();
         gsWatch(r.number.id, msg);
       } catch (err) { msg.className = 'small err'; msg.textContent = err.message; reset(); }
       finally { go.disabled = false; }
     };
-    w.append(ddd, dd, name, go, msg);
+    w.append(ddd, dd, wsel, name, go, msg);
     return w;
   }
   // Acompanha a ativação do número comprado na linha da BM.
