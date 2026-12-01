@@ -632,6 +632,14 @@ async function ops(sql, req, body, a) {
     return { rows: await sql`select name, phone from wa_recipients where operation_id = ${id} and status in ('sent','delivered','read')
       order by coalesce(sent_at, updated_at) desc, id desc limit ${n}` };
   }
+  if (req.method === 'POST' && a === 'unify') {
+    // Relatório unificado de várias operações (cada contato conta uma vez, com o melhor resultado).
+    const ids = [...new Set((Array.isArray(body.ids) ? body.ids : []).map((x) => int(x)).filter((x) => x > 0))].sort((x, y) => x - y).slice(0, 50);
+    if (ids.length < 2) bad('Escolha pelo menos 2 operações.');
+    const ok = await sql`select id from wa_operations where id = any(${ids}::int[])`;
+    if (ok.length !== ids.length) bad('Alguma operação escolhida não existe mais.');
+    return { url: `/relatorio/u?ops=${ids.join(',')}&t=${reportKey('u' + ids.join(','))}` };
+  }
   if (req.method === 'GET' && a === 'failures') {
     const id = int(req.query.id);
     if (req.query.group) return { rows: await sql`select r.name, r.phone, r.error, o.tag from wa_recipients r join wa_operations o on o.id = r.operation_id

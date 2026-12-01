@@ -744,7 +744,9 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
     <div class="op-bar">
       <div class="op-tabs" id="opsTabs" role="group" aria-label="Filtrar operações"></div>
       <input id="opsSearch" type="search" placeholder="Buscar operação, template ou número" aria-label="Buscar operação">
+      <button type="button" class="btn ghost" id="opsUniBtn">Unificar relatórios</button>
     </div>
+    <div class="row" id="opsUniBar" style="gap:8px;align-items:center;margin:0 0 10px" hidden><span class="small" id="opsUniInfo">Clique nas operações que quer juntar.</span><button type="button" class="btn primary" id="opsUniGo" disabled>Abrir relatório unificado</button><button type="button" class="btn ghost" id="opsUniCancel">Cancelar</button></div>
     <div class="op-grid" id="opsRows"><p class="muted">Carregando…</p></div>
   </section></div>
 
@@ -2634,7 +2636,17 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
   function opCard(o) {
     const total = o.total || o.quantity || 0;
     const card = el('button', { type: 'button', class: 'op-card', 'aria-current': String(state.detailId === o.id), 'aria-label': 'Abrir ' + o.name });
+    if (opsView.uni) {
+      const on = opsView.uni.has(o.id);
+      card.setAttribute('aria-pressed', String(on)); if (on) card.style.outline = '3px solid var(--accent)';
+      card.onclick = () => { opsView.uni.has(o.id) ? opsView.uni.delete(o.id) : opsView.uni.add(o.id); uniInfo(); renderOps(); };
+      return opCardBody(card, o);
+    }
     card.onclick = () => { openDetail(o.id); document.querySelectorAll('.op-card').forEach((c) => c.setAttribute('aria-current', String(c === card))); $('opDetail').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+    return opCardBody(card, o);
+  }
+  function opCardBody(card, o) {
+    const total = o.total || o.quantity || 0;
     const st = opBadge(o.status);
     const when = el('span', { class: 'small muted' });
     if (o.status === 'running') when.append(el('span', { class: 'op-live', 'aria-hidden': 'true' }), document.createTextNode('enviando agora'));
@@ -2658,6 +2670,18 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
     return card;
   }
   $('opsSearch').oninput = renderOps;
+  function uniInfo() {
+    const n = opsView.uni ? opsView.uni.size : 0;
+    $('opsUniInfo').textContent = n ? `${n} operação(ões) escolhida(s). Cada contato conta uma vez, com o melhor resultado.` : 'Clique nas operações que quer juntar.';
+    $('opsUniGo').disabled = n < 2;
+  }
+  $('opsUniBtn').onclick = () => { opsView.uni = new Set(); $('opsUniBar').hidden = false; $('opsUniBtn').hidden = true; uniInfo(); renderOps(); };
+  $('opsUniCancel').onclick = () => { opsView.uni = null; $('opsUniBar').hidden = true; $('opsUniBtn').hidden = false; renderOps(); };
+  $('opsUniGo').onclick = async () => {
+    const w = window.open('', '_blank');
+    try { const r = await post('r=ops&a=unify', { ids: [...opsView.uni] }); if (w) w.location = r.url; else location.href = r.url; }
+    catch (err) { if (w) w.close(); $('opsUniInfo').textContent = err.message; }
+  };
   $('opsRefresh').onclick = () => { loadOps(); if (state.detailId) openDetail(state.detailId); };
 
   async function openDetail(id) {
