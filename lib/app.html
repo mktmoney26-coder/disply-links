@@ -2240,7 +2240,7 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
   // faltam e têm o mesmo template (ex.: 10 BMs com o template A e 10 com o B → preenche o B uma vez só).
   function copyTargets() {
     if (!state.perMode || !state.curInst) return [];
-    const base = curCfg(); if (!base.tpl || cfgError(base)) return [];
+    const base = curCfg(); if (!base.tpl) return [];
     const t = base.tpl; const out = [];
     for (const p of selParts()) {
       if (p.instance_id === state.curInst) continue;
@@ -2253,11 +2253,14 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
   function updateCopyBtn() {
     const box = $('opTplCopy'); if (!box) return;
     const tg = copyTargets();
-    box.hidden = !tg.length;
-    if (tg.length) $('opTplCopyBtn').textContent = `Usar este preenchimento nas ${tg.length} BM${tg.length > 1 ? 's' : ''} que faltam com ${state.tpl.name}`;
+    box.hidden = !tg.length; if (!tg.length) return;
+    const err = cfgError(curCfg());
+    $('opTplCopyBtn').hidden = false; $('opTplCopyBtn').disabled = Boolean(err);
+    $('opTplCopyBtn').textContent = `Usar este preenchimento nas ${tg.length} BM${tg.length > 1 ? 's' : ''} que faltam com ${state.tpl.name}`;
+    $('opTplCopyMsg').textContent = err ? 'Complete esta BM para copiar: ' + err : '';
   }
   $('opTplCopyBtn').onclick = () => {
-    const tg = copyTargets(); if (!tg.length) return;
+    const tg = copyTargets(); if (!tg.length || cfgError(curCfg())) return;
     saveCur(); const base = curCfg();
     for (const x of tg) state.per[x.id] = { ...base, tpl: x.tpl, vars: { ...base.vars } };
     const left = selParts().filter((p) => cfgError(p.instance_id === state.curInst ? base : state.per[p.instance_id]));
