@@ -1349,9 +1349,13 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
     <h2 id="tDomains">Domínios (um por BM)</h2>
     <div class="wrap">
       <table style="min-width:520px">
-        <thead><tr><th>Domínio</th><th>BM / cliente</th><th>Links</th></tr></thead>
+        <thead><tr><th>Domínio</th><th>BM / cliente</th><th>Links</th><th>Vercel</th></tr></thead>
         <tbody id="domainRows"></tbody>
       </table>
+    </div>
+    <div class="row" style="margin-top:10px;align-items:center;gap:10px">
+      <button class="btn ghost" type="button" id="btnSyncVercel" hidden>Sincronizar com a Vercel</button>
+      <span id="syncMsg" class="small" role="status"></span>
     </div>
     <div id="autoBox" style="margin-top:18px;padding:16px;border:1px solid var(--accent);border-radius:12px" hidden>
       <strong>+ Novo domínio automático</strong>
@@ -1385,7 +1389,7 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
       </div>
       <button class="btn ghost" type="submit" style="align-self:flex-end">Adicionar domínio</button>
     </form>
-    <p class="small muted" style="margin:10px 0 0">Antes de adicionar, crie o projeto da BM na Vercel e conecte o banco (passo a passo no README).</p>
+    <p class="small muted" style="margin:10px 0 0">Com o VERCEL_TOKEN configurado, o domínio é colocado na Vercel automaticamente ao adicionar. Domínio próprio (não .vercel.app) ainda precisa do DNS apontado para a Vercel.</p>
     </details>
     <p id="domainMsg" class="err" role="alert"></p>
   </section>
@@ -3346,12 +3350,17 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
   }
 
   async function loadDomains() {
-    domains = (await api('/api/domains')).domains;
+    const dr = await api('/api/domains');
+    domains = dr.domains;
+    $('btnSyncVercel').hidden = !dr.vercel_enabled;
+    if (dr.vercel_error) { $('syncMsg').className = 'small err'; $('syncMsg').textContent = 'Vercel: ' + dr.vercel_error; }
     const tb = $('domainRows'); tb.innerHTML = '';
     for (const d of domains) {
       const tr = document.createElement('tr');
       const td = document.createElement('td'); const c = document.createElement('code'); c.textContent = d.host; td.append(c);
-      tr.append(td, cell(d.label || '—'), cell(String(d.links)));
+      const v = d.vercel;
+      const vt = !v ? '—' : !v.in_project ? 'Fora do projeto' : v.verified ? '✓ No ar' : 'Aguardando DNS';
+      tr.append(td, cell(d.label || '—'), cell(String(d.links)), cell(vt));
       tb.append(tr);
     }
     fillSelect($('host'), false);
@@ -3410,10 +3419,26 @@ try { if (localStorage.getItem('disply_theme') === 'dark') document.documentElem
     e.preventDefault();
     $('domainMsg').textContent = '';
     try {
-      await api('/api/domains', { method: 'POST', body: JSON.stringify({ host: $('dHost').value, label: $('dLabel').value }) });
+      const r = await api('/api/domains', { method: 'POST', body: JSON.stringify({ host: $('dHost').value, label: $('dLabel').value }) });
+      const v = r.vercel;
+      $('syncMsg').className = 'small';
+      $('syncMsg').textContent = !r.vercel_enabled ? 'Domínio cadastrado. A Vercel não está ligada (falta o VERCEL_TOKEN): coloque o domínio no projeto à mão.'
+        : v && v.other_project ? 'Domínio cadastrado. Ele já responde por outro projeto da Vercel.'
+        : v && v.verified === false ? 'Domínio cadastrado e colocado na Vercel. Falta apontar o DNS dele para a Vercel.'
+        : 'Domínio cadastrado e no ar na Vercel. Já pode criar os links nele.';
       $('dHost').value = ''; $('dLabel').value = '';
       await loadDomains();
     } catch (err) { $('domainMsg').textContent = err.message; }
+  };
+
+  $('btnSyncVercel').onclick = async () => {
+    const m = $('syncMsg'); m.className = 'small'; m.textContent = 'Sincronizando…';
+    try {
+      const r = await api('/api/domains?a=sync', { method: 'POST', body: '{}' });
+      const falhas = (r.resultado || []).filter((x) => !x.ok);
+      m.textContent = r.adicionados + ' domínio(s) colocado(s) na Vercel.' + (falhas.length ? ' Não deu: ' + falhas.map((x) => x.host + ' (' + x.erro + ')').join('; ') : '');
+      await loadDomains();
+    } catch (err) { m.className = 'small err'; m.textContent = err.message; }
   };
 
   // ---------- Lista ----------
